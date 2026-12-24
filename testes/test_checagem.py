@@ -1,0 +1,167 @@
+"""A visita inteira, com servidor de verdade neste computador: redirecionamento, cookie, clique do anúncio e celular."""
+import re
+import time
+import unittest
+from unittest import mock
+
+from testes.apoio import BOA, TEXTO, ComServidor, html
+from vigia import avaliacao, checagem, config, rede
+
+SITE = config.Site("Kiwi", "http://kiwi.example/lp")
+APP = "<html><head><title>Kiwi</title></head><body><div id='root'></div><script src='/app.js'></script></body></html>"
+
+
+class ComoQuemClicouNoAnuncio(ComServidor):
+    def visitar(self, **k):
+        checagem.checar(config.replace(SITE, **k))
+        return self.servidor.pedidos[-1]
+
+    def test_chega_pelo_celular_e_com_o_codigo_do_clique(self):
+        p = self.visitar()
+        self.assertEqual(p.metodo, "GET")
+        self.assertIn("Mobile", p.cabecalhos["User-Agent"])
+        self.assertTrue(p.busca["gclid"][0].startswith("VigiaDeSites-"))
+        self.assertNotIn("fbclid", p.busca)
+
+    def test_cada_anuncio_com_o_seu_codigo(self):
+        self.assertEqual(set(self.visitar(anuncio="meta").busca), {"fbclid"})
+        self.assertEqual(set(self.visitar(anuncio="os-dois").busca), {"gclid", "fbclid"})
+        self.assertEqual(self.visitar(anuncio="nao").busca, {})
+        self.assertNotIn("Mobile", self.visitar(aparelho="computador").cabecalhos["User-Agent"])
+
+    def test_respeita_o_que_ja_esta_no_endereco(self):
+        p = self.visitar(endereco="http://kiwi.example/lp?utm_source=google&gclid=meu")
+        self.assertEqual(p.busca, {"utm_source": ["google"], "gclid": ["meu"]})
+
+    def test_o_codigo_muda_a_cada_visita(self):
+        self.assertNotEqual(self.visitar().busca["gclid"], self.visitar().busca["gclid"])
+
+
+class SoParaQuemVemDoAnuncio(ComServidor):
+    def achado(self, site=SITE) -> str:
+        self.assertEqual(checagem.checar(site).estado, "fora")
+        return checagem.so_para_quem(site)
+
+    def test_pagina_que_so_quebra_com_o_clique(self):
+        self.servidor.rotas["/lp"] = lambda p: (500, "erro") if "gclid" in p.busca else BOA
+        self.assertEqual(self.achado(), "clique")
+
+    def test_pagina_que_so_quebra_no_celular(self):
+        self.servidor.rotas["/lp"] = lambda p: (500, "erro") if "Mobile" in p.cabecalhos["User-Agent"] else BOA
+        self.assertEqual(self.achado(), "celular")
+
+    def test_pagina_fora_para_todo_mundo(self):
+        self.servidor.rotas["/lp"] = (500, "erro")
+        self.assertEqual(self.achado(), "")
+
+    def test_site_que_voltou_no_meio_da_conferencia_nao_culpa_o_clique(self):
+        self.servidor.rotas["/lp"] = (500, "erro")
+        self.assertEqual(checagem.checar(SITE).estado, "fora")
+        self.servidor.rotas["/lp"] = BOA
+        self.assertEqual(checagem.so_para_quem(SITE), "")
+
+
+class Caminho(ComServidor):
+    def test_segue_redirecionamento_e_guarda_o_destino_final(self):
+        self.servidor.rotas.update({"/lp": (301, "", {"Location": "/nova#topo"}), "/nova": BOA})
+        l = checagem.checar(SITE)
+        self.assertEqual((l.estado, l.caminho), ("ok", "/nova"))
+
+    def test_site_que_grava_um_cookie_e_recarrega(self):
+        self.servidor.rotas["/lp"] = lambda p: BOA if "visto=1" in (p.cabecalhos["Cookie"] or "") else \
+            (302, "", {"Location": p.canal.path, "Set-Cookie": ["visto=1; Path=/; HttpOnly", "outro=2; Domain=.kiwi.example"]})
+        self.assertEqual(checagem.checar(SITE).estado, "ok")
+        self.assertIn("outro=2", self.servidor.pedidos[-1].cabecalhos["Cookie"])
+
+    def test_cookie_nao_vaza_para_outro_site(self):
+        self.apelidar("outra.example", self.servidor)
+        self.servidor.rotas.update({"/lp": (302, "", {"Location": "http://outra.example/b", "Set-Cookie": "segredo=1"}), "/b": BOA})
+        checagem.checar(SITE)
+        self.assertIsNone(self.servidor.pedidos[-1].cabecalhos["Cookie"])
+
+    def test_laco_sem_fim(self):
+        self.servidor.rotas["/lp"] = lambda p: (302, "", {"Location": p.canal.path})
+        self.assertEqual(checagem.checar(SITE).causa, "redirecionamentos")
+
+    def test_pulo_feito_pela_propria_pagina(self):
+        self.servidor.rotas.update({"/lp": html("", "").replace("<title>", "<meta http-equiv='refresh' content='0; url=/ok'><title>"), "/ok": BOA})
+        self.assertEqual(checagem.checar(SITE).caminho, "/ok")
+
+    def test_pulo_demorado_ou_so_para_quem_nao_tem_javascript_e_ignorado(self):
+        for tag in ("<meta http-equiv='refresh' content='300'>", "<meta http-equiv='refresh' content='30; url=/x'>",
+                    "<noscript><meta http-equiv='refresh' content='0; url=/x'></noscript>"):
+            self.servidor.rotas.update({"/lp": BOA.replace("<title>", tag + "<title>"), "/x": (500, "")})
+            self.assertEqual(checagem.checar(SITE).estado, "ok", tag)
+
+    def test_pagina_que_abre_o_aplicativo_do_whatsapp(self):
+        self.servidor.rotas["/lp"] = (302, BOA, {"Location": "whatsapp://send?phone=0"})
+        self.assertNotEqual(checagem.visitar(SITE.endereco).falha, "resposta-invalida")
+
+    def test_site_publico_que_manda_para_a_rede_de_casa_nao_e_seguido(self):
+        self.servidor.rotas["/lp"] = (302, "", {"Location": f"http://127.0.0.1:{self.servidor.server_port}/roteador"})
+        with mock.patch.object(rede, "publico", side_effect=lambda ip, vez=iter([True]): next(vez, False)):
+            self.assertEqual(checagem.checar(SITE).causa, "rede-interna")
+        self.assertEqual([p.caminho for p in self.servidor.pedidos], ["/lp"])
+
+
+class Conteudo(ComServidor):
+    def test_acentos_em_qualquer_codificacao(self):
+        for corpo, cab in ((html("Pães e bolos", TEXTO).encode("cp1252"), {"Content-Type": "text/html"}),
+                           (html("Pães e bolos", TEXTO).encode("utf-8"), {"Content-Type": "text/html"}),
+                           (html("Pães e bolos", TEXTO).encode("latin-1"), {"Content-Type": "text/html; charset=ISO-8859-1"}),
+                           (html("Pães e bolos", TEXTO).encode("utf-8-sig"), {"Content-Type": "text/html; charset=errado"})):
+            self.servidor.rotas["/lp"] = (200, corpo, cab)
+            self.assertEqual(checagem.checar(SITE).titulo, "Pães e bolos")
+
+    def test_pdf_e_imagem_basta_abrir(self):
+        self.servidor.rotas["/lp"] = (200, b"%PDF-1.7", {"Content-Type": "application/pdf"})
+        self.assertEqual(checagem.checar(SITE).estado, "ok")
+
+    def test_lentidao_e_medida_ate_o_fim_da_pagina(self):
+        self.servidor.rotas["/lp"] = lambda p: time.sleep(0.6) or BOA
+        self.assertEqual(checagem.checar(SITE, None, 0.5).estado, "lenta")
+
+    def test_pagina_montada_por_javascript(self):
+        self.servidor.rotas["/lp"] = APP
+        for resposta, estado in (((200, "console.log(1)", {"Content-Type": "text/javascript"}), "ok"), ((404, "nada"), "quebrada"),
+                                 ((200, APP), "quebrada"), ((500, "erro"), "ok")):
+            self.servidor.rotas["/app.js"] = resposta
+            l = checagem.checar(SITE)
+            self.assertEqual((l.estado, l.monta_com_js), (estado, True))
+        self.servidor.rotas["/app.js"] = (404, "nada")
+        self.assertEqual(checagem.checar(SITE, {"aceitas": ["script-sumiu"]}).estado, "ok")
+
+    def test_servidor_que_morre_no_meio_da_montagem(self):
+        def morre(p):
+            p.canal.send_response(200)
+            p.canal.send_header("Transfer-Encoding", "chunked")
+            p.canal.end_headers()
+            pedaco = BOA.replace("</p></body></html>", "").encode()
+            p.canal.wfile.write(b"%x\r\n%s\r\n" % (len(pedaco), pedaco))
+        ref = {}
+        for _ in range(3):
+            ref = avaliacao.aprender(ref, checagem.checar(SITE, ref))
+        self.servidor.rotas["/lp"] = morre
+        self.assertEqual(checagem.checar(SITE, ref).causa, "cortada")
+
+
+class Defesa(ComServidor):
+    """Páginas feitas para travar quem lê com expressão regular."""
+
+    def test_pagina_hostil_nao_segura_o_vigia(self):
+        for corpo in ("<" * 200_000, "<meta " * 30_000, "<script>" * 30_000, "a: fatal error: " * 20_000, "<title>" + " |" * 50_000, "404 " * 50_000,
+                      "<h1>" + "erro " * 40_000 + "</h1>", "<div>" * 100_000):
+            self.servidor.rotas["/lp"] = corpo
+            comeco = time.monotonic()
+            checagem.checar(SITE)
+            self.assertLess(time.monotonic() - comeco, 4, corpo[:30])
+
+    def test_nada_da_pagina_entra_no_pedido_seguinte_sem_limpeza(self):
+        self.servidor.rotas.update({"/lp": (302, "", {"Location": "/b?x=1 y%0d%0aX-Falso: 1"}), "/b": BOA})
+        checagem.checar(SITE)
+        self.assertIsNone(self.servidor.pedidos[-1].cabecalhos["X-Falso"])
+        self.assertTrue(re.match(r"/b\?x=1%20y%0d%0aX-Falso:%201", self.servidor.pedidos[-1].canal.path))
+
+
+if __name__ == "__main__":
+    unittest.main()

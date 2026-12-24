@@ -1,0 +1,42 @@
+name: Algo não funcionou
+description: Conte o que aconteceu. Não precisa entender de programação.
+labels: [defeito]
+body:
+  - type: dropdown
+    id: tipo
+    attributes:
+      label: O que deu errado?
+      options:
+        - Ele avisou, mas a página estava no ar
+        - A página caiu ou quebrou e ele não avisou
+        - O aviso não chegou no lugar que eu escolhi
+        - Não consegui instalar ou abrir
+        - Alguma coisa no painel
+        - Outra coisa
+    validations:
+      required: true
+  - type: textarea
+    id: aconteceu
+    attributes:
+      label: O que aconteceu?
+      description: O que você fez, o que esperava e o que apareceu. Se foi um aviso, copie o texto dele. Cubra endereços de clientes e dados pessoais.
+    validations:
+      required: true
+  - type: dropdown
+    id: sistema
+    attributes:
+      label: Qual é o seu sistema?
+      options: [Windows 11, Windows 10, Mac, Linux, Não sei]
+    validations:
+      required: true
+  - type: input
+    id: versao
+    attributes:
+      label: Versão do Vigia
+      description: Está no rodapé da janela Ajustes. Se ele não abre, veja o topo do arquivo CHANGELOG.md, na pasta que você extraiu.
+  - type: textarea
+    id: registro
+    attributes:
+      label: O que está escrito no registro?
+      description: Se o problema foi na abertura, copie o texto da janela preta. Se foi durante o uso, copie as últimas linhas do arquivo vigia.log, que fica em .vigia-de-sites, na pasta do seu usuário. Apague o seu nome e os endereços de clientes antes de enviar.
+      render: text

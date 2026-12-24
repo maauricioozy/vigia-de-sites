@@ -1,0 +1,17 @@
+* text=auto
+
+# O Windows precisa de CRLF nos arquivos que ele mesmo executa
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+*.sh text eol=lf
+
+# O ZIP de cada versão não leva o que só serve para mexer no código
+/.gitattributes export-ignore
+/.gitignore export-ignore
+/.github export-ignore
+/testes export-ignore
+
+*.png binary
+*.gif binary
+*.ico binary

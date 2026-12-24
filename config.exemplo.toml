@@ -1,0 +1,85 @@
+# Vigia de Sites: exemplo de configuração
+#
+# Você não precisa deste arquivo se usar o painel, que grava tudo sozinho.
+# Para configurar à mão:
+#   1. Copie este arquivo para a pasta .vigia-de-sites, dentro da sua pasta de usuário, com o nome config.toml.
+#   2. Troque os exemplos pelos seus dados. Linha que começa com # é ignorada.
+#   3. Salve em UTF-8. O vigia percebe a mudança sozinho, sem reiniciar.
+# O config.toml guarda senhas e chaves. Não mande para ninguém nem coloque num repositório público.
+
+[vigia]
+conferir_a_cada_minutos = 5       # intervalo entre uma visita e outra a cada página
+confirmar_por_minutos = 5         # só avisa se a página continuar com problema por este tempo; com 0, avisa já na primeira falha
+lento_a_partir_de_segundos = 8    # demora que vira aviso de lentidão, se acontecer três vezes seguidas
+lembrar_a_cada_horas = 0          # repete o aviso enquanto a página estiver fora; 0 não repete
+avisar_se_ficou_parado = false    # manda aviso quando o computador passou um tempo desligado
+vigiar_dominio = true             # consulta uma vez por dia quando o domínio vence
+moeda = "R$"                      # aparece no cálculo da verba
+sinal_de_vida = ""                # endereço chamado a cada 5 minutos, para um serviço de fora avisar se o vigia parar
+
+
+# ---------------------------------------------------------------- páginas
+# Um bloco [[site]] para cada página. Só o endereço é obrigatório.
+
+[[site]]
+nome = "Padaria do Bairro"
+endereco = "https://padariadobairro.example/natal"
+anuncio = "google"                # google, meta, os-dois ou nao: o vigia chega na página como quem clicou nesse anúncio
+verba_por_dia = 120               # quanto o anúncio gasta por dia, para calcular o que está em risco
+precisa_ter = "Encomendar"        # opcional: avisa se este texto sumir da página
+
+[[site]]
+nome = "Oficina do Beto"
+endereco = "https://oficinadobeto.example"
+anuncio = "nao"
+aparelho = "computador"           # celular (padrão) ou computador
+avisos = ["Celular da equipe"]    # opcional: só estes avisos recebem as mensagens desta página; sem esta linha, todos recebem
+
+
+# ---------------------------------------------------------------- avisos
+# Um bloco [[aviso]] para cada lugar que deve receber as mensagens. Apague o # das linhas do canal que você quer usar.
+# Em vez de escrever a senha aqui, você pode usar env:NOME para ler de uma variável de ambiente.
+
+[[aviso]]
+nome = "Celular da equipe"
+tipo = "ntfy"
+assunto = "troque-por-um-nome-dificil-de-adivinhar"   # quem souber este nome lê os seus avisos
+
+# [[aviso]]
+# nome = "Meu Telegram"
+# tipo = "telegram"
+# robo = "o código que o @BotFather entrega"
+# conversa = "o número da conversa"
+
+# [[aviso]]
+# nome = "Canal do Discord"
+# tipo = "discord"
+# endereco = "https://endereco-do-webhook.example"
+
+# [[aviso]]
+# nome = "Canal do Slack"
+# tipo = "slack"
+# endereco = "https://endereco-do-webhook.example"
+
+# [[aviso]]
+# nome = "E-mail"
+# tipo = "email"
+# servidor = "smtp.exemplo.com.br"
+# porta = 587
+# usuario = "avisos@exemplo.com.br"
+# senha = "env:SENHA_DO_EMAIL"
+# de = "avisos@exemplo.com.br"
+# para = "voce@exemplo.com.br"
+
+# [[aviso]]
+# nome = "WhatsApp"
+# tipo = "whatsapp"
+# servidor = "https://sua-evolution-api.example"
+# instancia = "nome da instância"
+# chave = "env:CHAVE_DA_EVOLUTION"
+# numero = "o número com 55 e DDD, só dígitos"
+
+# [[aviso]]
+# nome = "Outro sistema"
+# tipo = "webhook"
+# endereco = "https://seu-sistema.example/avisos"

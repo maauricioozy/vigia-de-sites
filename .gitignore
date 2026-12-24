@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Dados do vigia, quando ele roda com --pasta apontando para dentro do projeto
+/dados/
+config.toml
+config.anterior.toml
+painel.json
+rdap.json
+vigia.db*
+vigia.log*
+vigia.trava
+
+# Editores e sistema
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+desktop.ini

@@ -1,0 +1,189 @@
+"""A página que veio é a página que a pessoa espera ver? Aqui ficam as que enganam: quebradas com status 200 e boas que parecem quebradas."""
+import unittest
+
+from testes.apoio import BOA, TEXTO, html
+from vigia import avaliacao, config, frases
+from vigia.checagem import Visita
+
+MENU = " ".join(f"<a href='/m{i}'>Seção {i} da loja</a>" for i in range(60))
+SITE = config.Site("Kiwi", "https://kiwi.example/lp")
+CONHECIDA = {"host": "kiwi.example", "caminho": "/lp", "tamanhos": [len(TEXTO)] * 5, "fechava": 5, "sinais": {}}
+
+
+def ler(pagina: str = BOA, status: int = 200, final: str = "https://kiwi.example/lp", ref=None, site=SITE, **mais) -> avaliacao.Leitura:
+    return avaliacao.avaliar(Visita(endereco=site.endereco, final=final, status=status, html=pagina, **mais), site, ref)
+
+
+class QuebradaComStatus200(unittest.TestCase):
+    PAGINAS = (
+        ("wordpress", html("Ateliê Kiwi", "<p>There has been a critical error on this website.</p>")),
+        ("wordpress", html("WordPress › Erro", "<p>Ocorreu um erro crítico neste site.</p>")),
+        ("wordpress", html("Kiwi", "<p>Há um erro crítico no seu site. Verifique o e-mail do administrador.</p>")),
+        ("wordpress", f"<html><head><title>Kiwi</title></head><body><nav>{MENU}</nav><p>{TEXTO * 8}</p><!DOCTYPE html><html><head><title>WordPress › Error"
+                      "</title></head><body><p>There has been a critical error on this website.</p><p>Learn more about troubleshooting WordPress.</p></body></html>"),
+        ("banco-de-dados", html("Error", "<h1>Error establishing a database connection</h1>")),
+        ("banco-de-dados", html("Erro", "<h1>Erro ao estabelecer uma conexão com o banco de dados</h1>")),
+        ("banco-de-dados", html("Kiwi", "SQLSTATE[HY000] [2002] Connection refused")),
+        ("php", "<br /><b>Fatal error</b>:  Uncaught Error: Call to undefined function get_header() in /home/kiwi/index.php:12 "
+                "Stack trace: #0 {main} thrown in <b>/home/kiwi/index.php</b> on line <b>12</b><br />"),
+        ("php", f"<html><head><title>Kiwi</title></head><body><h1>Kiwi</h1><p>{TEXTO}</p><b>Parse error</b>: syntax error in x.php on line 9"),
+        ("suspensa", html("Account Suspended", "<h1>This Account has been suspended.</h1>")),
+        ("suspensa", html("Kiwi", "<p>Conta suspensa. Entre em contato com o financeiro.</p>")),
+        ("a-venda", html("kiwi.example", "<h1>This domain is for sale</h1><p>Buy this domain today.</p>")),
+        ("a-venda", html("Kiwi", "<h1>Este domínio está à venda</h1>")),
+        ("a-venda", html("kiwi.example", "<script src='https://img.sedoparking.com/x.js'></script><p>Links relacionados</p>")),
+        ("pasta-aberta", html("Index of /", "<h1>Index of /</h1><a href='x/'>x/</a>")),
+        ("pagina-padrao", html("Welcome to nginx!", "<h1>Welcome to nginx!</h1><p>If you see this page, the web server is installed.</p>")),
+        ("pagina-padrao", html("Apache2 Ubuntu Default Page: It works", "<p>It works!</p>")),
+        ("nao-encontrada", html("Ateliê Kiwi", f"<nav>{MENU}</nav><h1>Página não encontrada</h1><p>O endereço não existe.</p>")),
+        ("nao-encontrada", html("404 - Kiwi", "<h1>404</h1><p>Nada por aqui.</p>")),
+        ("nao-encontrada", html("Página não encontrada | Kiwi", "<p>Volte ao início.</p>")),
+        ("nao-encontrada", f"<html><head><title>Kiwi</title></head><body class='blog error404'><p>{TEXTO}</p></body></html>"),
+        ("manutencao", html("Kiwi", "<p>Briefly unavailable for scheduled maintenance. Check back in a minute.</p>")),
+        ("manutencao", html("Site em manutenção", "<p>Voltamos já.</p>")),
+        ("erro-na-tela", html("Kiwi", "<h1>Internal Server Error</h1>")),
+        ("erro-na-tela", html("502 Bad Gateway", "<p>Try again.</p>")),
+        ("em-branco", ""),
+        ("em-branco", "<html><head><title>Kiwi</title></head><body></body></html>"),
+        ("em-branco", "<html><head><title>Kiwi</title><script async src='https://www.googletagmanager.com/gtag/js?id=G-X'></script>"
+                      "<script>gtag('config','G-X')</script></head><body></body></html>"),
+    )
+
+    def test_cada_tela_de_erro_conhecida(self):
+        for causa, pagina in self.PAGINAS:
+            with self.subTest(causa=causa, pagina=pagina[:90]):
+                l = ler(pagina)
+                self.assertEqual((l.estado, l.causa), ("quebrada", causa))
+                self.assertTrue(l.frase and l.dica)
+
+    def test_vale_a_mesma_leitura_quando_a_pessoa_disse_que_e_assim_mesmo(self):
+        for causa, pagina in self.PAGINAS:
+            with self.subTest(causa=causa):
+                self.assertEqual(ler(pagina, ref={"aceitas": [causa]}).estado, "ok")
+
+
+class BoaQuePareceQuebrada(unittest.TestCase):
+    PAGINAS = (
+        ("página comum", BOA),
+        ("só uma imagem com link", html("Promoção", "<a href='https://wa.me/5500000000000'><img src='/arte.png' alt='Natal'></a>")),
+        ("artigo sobre erro 404", html("Como corrigir o erro 404 not found no seu site", f"<h1>Erro 404</h1><p>{TEXTO}</p>")),
+        ("artigo curto sobre erro 404", html("Erro 404: como resolver", "<h1>Erro 404</h1><p>Confira o endereço e limpe o cache.</p>")),
+        ("artigo sobre captcha", html("O que é captcha e quando usar", f"<h1>Captcha</h1><p>{TEXTO}</p>")),
+        ("artigo sobre erro do WordPress", html("Erro crítico no WordPress", f"<h1>O que fazer</h1><p>A tela diz: há um erro "
+                                                f"crítico no seu site.</p><p>{TEXTO * 3}</p>")),
+        ("artigo sobre erro do PHP", html("Erro fatal", f"<p>Fatal error: Uncaught Error in x.php on line 12</p><p>{TEXTO}</p>")),
+        ("artigo sobre banco de dados", html("Error establishing a database connection: o que é", f"<p>{TEXTO * 3}</p>")),
+        ("imobiliária", html("Casas à venda", f"<h1>Casa à venda no bairro</h1><p>{TEXTO}</p>")),
+        ("loja que vende manutenção", html("Manutenção de computadores", "<h1>Manutenção de computadores</h1><p>Atendemos em casa.</p>")),
+        ("vídeo sem texto", html("Aula", "<video src='/a.mp4' controls></video>")),
+        ("montada por JavaScript", "<html><head><title>Kiwi</title></head><body><div id='root'></div><script src='/app.js'></script></body></html>"),
+        ("HTML torto", "<p>Ateliê Kiwi<div><b>Bolos e tortas todos os dias</p></i></section>"),
+    )
+
+    def test_nenhuma_vira_aviso(self):
+        for nome, pagina in self.PAGINAS:
+            with self.subTest(pagina=nome):
+                l = ler(pagina)
+                self.assertEqual((l.estado, l.causa), ("ok", ""))
+
+    def test_arquivo_que_nao_e_pagina_basta_abrir(self):
+        self.assertEqual(ler("", e_html=False).estado, "ok")
+        self.assertEqual(ler("", ilegivel=True).estado, "ok")
+
+
+class RespostaDoServidor(unittest.TestCase):
+    def test_erro_do_servidor_e_queda_e_todo_codigo_tem_frase(self):
+        for status in (400, 401, 402, 404, 410, 418, 451, 500, 502, 503, 504, 508, 509, 522, 530):
+            with self.subTest(status=status):
+                l = ler("<h1>x</h1>", status)
+                self.assertEqual(l.estado, "fora")
+                self.assertTrue(l.frase and l.dica)
+                self.assertNotIn("{", l.frase + l.dica)
+
+    def test_bloqueio_de_robo_nao_e_queda(self):
+        desafio = html("Just a moment...", "<p>Checking your browser before accessing.</p>")
+        for l in (ler("Forbidden", 403), ler("x", 406), ler("Slow down", 429), ler(desafio, 403), ler(desafio, 503), ler(desafio),
+                  ler(BOA, cabecalhos={"cf-mitigated": "challenge"}), ler(html("", "<script>_cf_chl_opt={}</script>"), 503)):
+            self.assertEqual((l.estado, l.grupo), ("bloqueada", "bloqueio"))
+
+    def test_bloqueio_aceito_vira_no_ar(self):
+        self.assertEqual(ler("Forbidden", 403, ref={"aceitas": ["http-403"]}).estado, "ok")
+        self.assertEqual(ler(html("Just a moment...", ""), 503, ref={"aceitas": ["robo"]}).estado, "ok")
+        self.assertEqual(ler("Forbidden", 404, ref={"aceitas": ["http-403"]}).estado, "fora")
+
+    def test_todas_as_causas_tem_frase_completa(self):
+        for causa in frases.CAUSAS:
+            frase, dica = frases.da_causa(causa, host="kiwi.example", limite="20", data="01/02/2027", destino="x.example", texto="Pedir", segundos="9")
+            self.assertNotRegex(frase + dica, r"[{}\u2013\u2014]")
+            self.assertTrue(frase.endswith(".") and dica.endswith("."), causa)
+
+
+class MudouDeUmaVisitaParaOutra(unittest.TestCase):
+    def test_texto_obrigatorio(self):
+        com = config.replace(SITE, precisa_ter="Escolha o  SEU pedido")
+        self.assertEqual(ler(site=com).estado, "ok")
+        self.assertEqual(ler(html("Kiwi", "<p>Loja fechada para balanço, volte em janeiro.</p>"), site=com).causa, "texto-sumiu")
+        no_codigo = config.replace(SITE, precisa_ter="AW-000000000")
+        self.assertEqual(ler(BOA + "<script>gtag('config','AW-000000000')</script>", site=no_codigo).estado, "ok")
+
+    def test_endereco_que_passou_a_levar_para_outro_site(self):
+        l = ler(final="https://loja-estranha.example/", ref=CONHECIDA)
+        self.assertEqual(l.causa, "outro-site")
+        self.assertIn("loja-estranha.example", l.frase)
+        self.assertEqual(ler(final="https://www.kiwi.example/lp", ref=CONHECIDA).estado, "ok")
+
+    def test_pagina_apagada_que_joga_o_visitante_na_inicial(self):
+        self.assertEqual(ler(final="https://kiwi.example/", ref=CONHECIDA).causa, "foi-para-a-inicial")
+        self.assertEqual(ler(final="https://kiwi.example/", ref={**CONHECIDA, "caminho": "/"}).estado, "ok")
+
+    def test_conteudo_que_encolheu_ou_veio_pela_metade(self):
+        self.assertEqual(ler(html("Kiwi", "<p>Oi.</p>"), ref=CONHECIDA).causa, "encolheu")
+        self.assertEqual(ler(BOA[:len(BOA) // 2], ref=CONHECIDA).causa, "cortada")
+        self.assertEqual(ler(BOA[:len(BOA) // 2], ref={**CONHECIDA, "fechava": 0}).estado, "ok")
+        quase = BOA.replace("</p></body></html>", "")
+        self.assertEqual(ler(quase, ref=CONHECIDA).estado, "ok")
+        self.assertEqual(ler(quase, ref=CONHECIDA, cortado=True).causa, "cortada")
+        self.assertEqual(ler(BOA, ref=CONHECIDA, cortado=True).estado, "ok")
+        self.assertEqual(ler(quase, ref=CONHECIDA, enorme=True).estado, "ok")
+
+    def test_site_que_ficou_privado(self):
+        self.assertEqual(ler(html("Acessar", f"<form><input name='log'></form>{TEXTO}"), final="https://kiwi.example/wp-login.php").causa, "pede-login")
+
+    def test_botao_do_whatsapp_que_sumiu_vira_atencao_e_nao_queda(self):
+        ref = {}
+        for _ in range(3):
+            ref = avaliacao.aprender(ref, ler(BOA + "<a href='https://wa.me/5500000000000'>Pedir</a>"))
+        l = ler(ref=ref)
+        self.assertEqual((l.estado, l.causa, l.grupo), ("atencao", "sinal-whatsapp", "atencao"))
+        self.assertEqual(ler(ref=avaliacao.aceitar(ref, "sinal-whatsapp")).estado, "ok")
+
+    def test_sinal_que_ora_aparece_ora_nao_nao_incomoda(self):
+        ref = {}
+        for i in range(12):
+            ref = avaliacao.aprender(ref, ler(BOA + ("<a href='tel:0'>Ligar</a>" if i % 2 else "")))
+        self.assertEqual(ler(ref=ref).estado, "ok")
+
+    def test_leitura_ruim_nao_ensina_nada(self):
+        self.assertEqual(avaliacao.aprender(CONHECIDA, ler("", 500)), CONHECIDA)
+
+    def test_aceitar_a_mudanca_faz_dela_o_normal(self):
+        mudou = ler(final="https://loja-nova.example/lp", ref=CONHECIDA)
+        ref = avaliacao.aceitar(CONHECIDA, mudou.causa, mudou)
+        self.assertEqual(ler(final="https://loja-nova.example/lp", ref=ref).estado, "ok")
+
+    def test_lentidao(self):
+        l = ler(segundos=9.43)
+        self.assertEqual((l.estado, l.grupo), ("lenta", "lentidao"))
+        self.assertIn("9,4 segundos", l.frase)
+
+
+class DominioPrincipal(unittest.TestCase):
+    def test_reconhece_o_mesmo_site(self):
+        for host, principal in (("www.kiwi.com.br", "kiwi.com.br"), ("lp.kiwi.com.br", "kiwi.com.br"), ("lp.kiwi.med.br", "kiwi.med.br"),
+                                ("kiwi.com", "kiwi.com"), ("a.b.kiwi.com", "kiwi.com"), ("lp.kiwi.co.uk", "kiwi.co.uk"), ("KIWI.example.", "kiwi.example"),
+                                ("192.168.0.10", "192.168.0.10"), ("localhost", "localhost")):
+            self.assertEqual(avaliacao.dominio_principal(host), principal)
+
+
+if __name__ == "__main__":
+    unittest.main()
