@@ -49,6 +49,7 @@ def simples(texto: str) -> str:
 # ------------------------------------------------------------------ o que há na página
 
 SEM_FIM = re.compile(r"<[a-zA-Z/!?]")
+FIM_DO_COMENTARIO = re.compile(r"-->|(?<!<!)--!>")
 
 
 class Pagina(HTMLParser):
@@ -80,6 +81,16 @@ class Pagina(HTMLParser):
         except (AssertionError, ValueError):
             pass  # HTML muito torto: vale o que deu para ler
         self.texto = re.sub(r"\s+", " ", " ".join(self._partes)).strip()
+
+    # Onde acabam um comentário e um "<!...>", igual ao navegador. O leitor do Python 3.11.9 e do 3.12.10 não sabe fechar um
+    # "<![endif]-->" solto, sobra de truque para o Internet Explorer, e deixaria o resto sem ler: página boa pareceria em branco,
+    # e página quebrada passaria por boa.
+    def parse_comment(self, i, report=True):
+        fim = FIM_DO_COMENTARIO.search(self.rawdata, i + 2)
+        return fim.end() if fim else -1
+
+    def parse_html_declaration(self, i):
+        return self.rawdata.find(">", i) + 1 or -1
 
     def handle_starttag(self, tag, attrs):
         a = {k: v or "" for k, v in attrs}

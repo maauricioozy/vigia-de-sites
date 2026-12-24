@@ -149,12 +149,14 @@ class Defesa(ComServidor):
     """Páginas feitas para travar quem lê com expressão regular."""
 
     def test_pagina_hostil_nao_segura_o_vigia(self):
-        for corpo in ("<" * 200_000, "<meta " * 30_000, "<!--x>" * 30_000, "<script>" * 30_000, "a: fatal error: " * 20_000,
-                      "<title>" + " |" * 50_000, "404 " * 50_000, "<h1>" + "erro " * 40_000 + "</h1>", "<div>" * 100_000):
-            self.servidor.rotas["/lp"] = corpo
-            comeco = time.monotonic()
-            checagem.checar(SITE)
-            self.assertLess(time.monotonic() - comeco, 4, corpo[:30])
+        for corpo in ("<" * 200_000, "<meta " * 30_000, "<!--x>" * 30_000, "<![endif]-->" * 30_000, "<a b=\"" * 30_000, "<script>" * 30_000,
+                      "a: fatal error: " * 20_000, "<title>" + " |" * 50_000, "404 " * 50_000, "<h1>" + "erro " * 40_000 + "</h1>",
+                      "<div>" * 100_000):
+            with self.subTest(corpo=corpo[:30]):
+                self.servidor.rotas["/lp"] = corpo
+                comeco = time.monotonic()
+                checagem.checar(SITE)
+                self.assertLess(time.monotonic() - comeco, 4)
 
     def test_nada_da_pagina_entra_no_pedido_seguinte_sem_limpeza(self):
         self.servidor.rotas.update({"/lp": (302, "", {"Location": "/b?x=1 y%0d%0aX-Falso: 1"}), "/b": BOA})

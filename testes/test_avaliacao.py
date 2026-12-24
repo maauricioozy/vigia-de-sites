@@ -142,6 +142,14 @@ class MudouDeUmaVisitaParaOutra(unittest.TestCase):
             pag = avaliacao.Pagina("<p>Oi</p>" + resto)
             self.assertEqual((pag.texto, pag.fecha), ("Oi", False), resto)
 
+    def test_marcacao_torta_que_o_navegador_perdoa_nao_esconde_a_pagina(self):
+        """O <![endif]--> solto é sobra de truque para o Internet Explorer, e nem todo Python sabia onde ele acaba."""
+        for torta in ("<!--[if lt IE 9]> <!-- nota --> <script src='a.js'></script> <![endif]-->", "<![if !IE]>", "<![ x ]>", "<!-->", "<!--->",
+                      "<!-- nota --!>", "<![CDATA[ x ]]>", "<!ELEMENT br EMPTY>", "<?xml version='1.0'?>"):
+            for depois in ("", "<script>if (a[0]>1) { b() }</script>"):
+                pag = avaliacao.Pagina(f"<p>Um</p>{torta}<p>Dois</p>{depois}<p>Três</p></html>")
+                self.assertEqual((pag.texto, pag.fecha), ("Um Dois Três", True), torta)
+
     def test_conteudo_que_encolheu_ou_veio_pela_metade(self):
         self.assertEqual(ler(html("Kiwi", "<p>Oi.</p>"), ref=CONHECIDA).causa, "encolheu")
         self.assertEqual(ler(BOA[:len(BOA) // 2], ref=CONHECIDA).causa, "cortada")
