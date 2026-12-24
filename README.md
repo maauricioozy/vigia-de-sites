@@ -44,6 +44,11 @@ O Google e a Meta acrescentam um código ao endereço em cada clique, e há pág
 
 Tela branca, erro crítico do WordPress, domínio à venda, conta suspensa na hospedagem, desvio para outro site. O servidor responde que está tudo bem, e mesmo assim ninguém compra ali.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/telas/quebrada-escuro.png">
+  <img src="docs/telas/quebrada-claro.png" alt="À esquerda, o celular de quem clicou no anúncio mostra só o erro crítico do WordPress. À direita, o painel diz que a página está quebrada, o motivo e a verba por dia que vai para ela.">
+</picture>
+
 ### Avisa uma vez quando cai e uma vez quando volta
 
 Antes de avisar, ele visita a página de novo, para uma falha que passa sozinha não virar susto. Se dez páginas do mesmo servidor caem juntas, chega uma mensagem com as dez.

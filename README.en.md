@@ -47,6 +47,11 @@ Google and Meta add a code to the address on every click, and some pages open fi
 
 Blank screen, WordPress critical error, domain for sale, hosting account suspended, redirect to some other site. The server answers that all is well, and still nobody buys there.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/telas/quebrada-escuro.png">
+  <img src="docs/telas/quebrada-claro.png" alt="On the left, the phone of someone who clicked the ad shows only the WordPress critical error. On the right, the dashboard says the page is broken, why, and the daily budget going to it.">
+</picture>
+
 ### One message when it goes down, one when it is back
 
 Before telling you, it visits the page again, so a glitch that fixes itself does not become a scare. If ten pages on the same server go down together, you get one message listing all ten.
