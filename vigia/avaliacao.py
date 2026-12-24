@@ -48,6 +48,9 @@ def simples(texto: str) -> str:
 
 # ------------------------------------------------------------------ o que há na página
 
+SEM_FIM = re.compile(r"<[a-zA-Z/!?]")
+
+
 class Pagina(HTMLParser):
     VISUAL = {"img", "video", "picture", "canvas", "svg", "iframe", "object", "embed", "audio", "frame", "input", "button",
               "select", "textarea"}
@@ -70,7 +73,10 @@ class Pagina(HTMLParser):
         self._em_titulo = self._em_h1 = self._em_busca = self._em_form = self._conta_codigo = False
         try:
             self.feed(html)
-            self.close()
+            # Tag ou comentário que nunca fecha: dali em diante o navegador não mostra nada, e aqui também não se lê. O leitor
+            # do Python 3.11.9 e do 3.12.10 tentaria de novo a cada "<" até o fim, e uma página assim o segurava por minutos.
+            if not SEM_FIM.match(self.rawdata):
+                self.close()
         except (AssertionError, ValueError):
             pass  # HTML muito torto: vale o que deu para ler
         self.texto = re.sub(r"\s+", " ", " ".join(self._partes)).strip()

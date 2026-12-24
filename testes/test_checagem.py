@@ -149,8 +149,8 @@ class Defesa(ComServidor):
     """Páginas feitas para travar quem lê com expressão regular."""
 
     def test_pagina_hostil_nao_segura_o_vigia(self):
-        for corpo in ("<" * 200_000, "<meta " * 30_000, "<script>" * 30_000, "a: fatal error: " * 20_000, "<title>" + " |" * 50_000, "404 " * 50_000,
-                      "<h1>" + "erro " * 40_000 + "</h1>", "<div>" * 100_000):
+        for corpo in ("<" * 200_000, "<meta " * 30_000, "<!--x>" * 30_000, "<script>" * 30_000, "a: fatal error: " * 20_000,
+                      "<title>" + " |" * 50_000, "404 " * 50_000, "<h1>" + "erro " * 40_000 + "</h1>", "<div>" * 100_000):
             self.servidor.rotas["/lp"] = corpo
             comeco = time.monotonic()
             checagem.checar(SITE)

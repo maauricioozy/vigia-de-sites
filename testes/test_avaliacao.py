@@ -136,6 +136,12 @@ class MudouDeUmaVisitaParaOutra(unittest.TestCase):
         self.assertEqual(ler(final="https://kiwi.example/", ref=CONHECIDA).causa, "foi-para-a-inicial")
         self.assertEqual(ler(final="https://kiwi.example/", ref={**CONHECIDA, "caminho": "/"}).estado, "ok")
 
+    def test_depois_de_uma_tag_sem_fim_nao_se_le_mais_nada(self):
+        """Os leitores de HTML das várias versões do Python discordam aqui; o navegador esconde o resto."""
+        for resto in ("<meta <meta <meta", "<!-- nota <p>escondido</p>", '<a title="sem fim>texto</a>', "</p"):
+            pag = avaliacao.Pagina("<p>Oi</p>" + resto)
+            self.assertEqual((pag.texto, pag.fecha), ("Oi", False), resto)
+
     def test_conteudo_que_encolheu_ou_veio_pela_metade(self):
         self.assertEqual(ler(html("Kiwi", "<p>Oi.</p>"), ref=CONHECIDA).causa, "encolheu")
         self.assertEqual(ler(BOA[:len(BOA) // 2], ref=CONHECIDA).causa, "cortada")
