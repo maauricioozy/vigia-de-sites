@@ -323,7 +323,7 @@ config.exemplo.toml   todas as opções, comentadas
 
 | Comando | O que faz |
 |---|---|
-| `python -m unittest` | Roda os testes. São cerca de 240, em um ou dois minutos |
+| `python -m unittest` | Roda os testes. São cerca de 270, em um ou dois minutos |
 | `python -m vigia --demo` | Abre a demonstração |
 | `python -m vigia --conferir https://example.com` | Visita a página uma vez e mostra o resultado no terminal |
 | `python -m vigia --pasta dados` | Usa outra pasta de dados, para testar sem tocar na sua |

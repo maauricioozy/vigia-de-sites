@@ -5,6 +5,7 @@ import re
 import secrets
 import time
 from dataclasses import dataclass, replace
+from difflib import SequenceMatcher
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 from . import __version__, avaliacao, frases, rede
@@ -58,7 +59,7 @@ def _texto(corpo: bytes, tipo: str) -> str:
     nome = nome.decode("ascii", "ignore") if isinstance(nome, bytes) else nome
     try:
         return corpo.decode(nome)
-    except (LookupError, UnicodeDecodeError):
+    except (LookupError, UnicodeError):
         try:
             return corpo.decode("utf-8")
         except UnicodeDecodeError:
@@ -141,7 +142,8 @@ def visitar(endereco: str, aparelho: str = "celular", anuncio: str = "google", l
             esquema = urlsplit(novo).scheme
             if esquema not in ("http", "https"):
                 # whatsapp://, tel: e parecidos abrem um aplicativo: a página cumpriu o papel dela
-                v.aplicativo = esquema not in ("", "javascript", "data", "about", "file", "blob")
+                v.aplicativo = not _digitado_errado(novo, esquema) and \
+                    esquema not in ("", "javascript", "data", "about", "file", "blob", "ftp", "localhost")
                 break
             atual = novo
         else:
@@ -154,6 +156,12 @@ def visitar(endereco: str, aparelho: str = "celular", anuncio: str = "google", l
         v.falha, v.final = "resposta-invalida", atual
     v.segundos = time.monotonic() - comeco
     return v
+
+
+def _digitado_errado(endereco: str, esquema: str) -> bool:
+    """htttps://loja e loja.com.br:443/x não abrem aplicativo nenhum: o navegador mostra erro. O ponto sozinho não basta para dizer
+    isso, porque vnd.youtube: é um aplicativo."""
+    return SequenceMatcher(None, esquema, "https").ratio() > 0.65 or "." in esquema and endereco[len(esquema) + 1:][:1].isdigit()
 
 
 def _arrumar(local: str) -> str:

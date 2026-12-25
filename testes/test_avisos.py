@@ -50,9 +50,20 @@ class Texto(unittest.TestCase):
         self.assertRegex(texto, r"de \d\d/\d\d às \d\d:\d\d a")
 
     def test_varias_juntas_somam_a_verba(self):
-        titulo, texto = avisos.montar([CAIU, {**CAIU, "nome": "Outra", "verba": 60.0}, VOLTOU], AGORA)
+        titulo, texto = avisos.montar([CAIU, {**CAIU, "nome": "Outra", "verba": 60.0}, {**VOLTOU, "nome": "Terceira"}], AGORA)
         self.assertEqual(titulo, "🔴 2 páginas com problema, 1 voltou")
         self.assertIn("R$ 300,00 por dia", texto)
+
+    def test_de_cada_pagina_vale_a_ultima_noticia(self):
+        """A internet do vigia falta por uma hora, e a mensagem que sai depois traz a queda e a volta."""
+        titulo, texto = avisos.montar([CAIU, VOLTOU], AGORA)
+        self.assertEqual(titulo, "🟢 1 voltou")
+        self.assertNotIn("Pause", texto)
+        titulo, texto = avisos.montar([CAIU, VOLTOU, {**CAIU, "instavel": True}], AGORA)
+        self.assertEqual(titulo, "🔴 1 página com problema")
+        self.assertIn("R$ 240,00 por dia. Pause os anúncios", texto)
+        titulo, _ = avisos.montar([VOLTOU, {**CAIU, "nome": "Outra", "grupo": "lentidao", "estado": "lenta"}], AGORA)
+        self.assertEqual(titulo, "🟡 1 voltou, 1 outro aviso")
 
     def test_nenhuma_mensagem_usa_travessao(self):
         for causa in frases.CAUSAS:

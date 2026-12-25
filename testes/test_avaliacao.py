@@ -98,7 +98,8 @@ class BoaQuePareceQuebrada(unittest.TestCase):
         """O servidor deixa de rodar o PHP, responde 200 e manda o arquivo: quem clica no anúncio só vê um download."""
         def tipo(t, ref=CONHECIDA):
             return ler("", ref=ref, e_html=False, cabecalhos={"Content-Type": t})
-        for t in ("application/octet-stream", "application/x-httpd-php", "application/x-httpd-php82", "text/x-php", "application/zip"):
+        for t in ("application/octet-stream", "application/x-httpd-php", "application/x-httpd-php82", "application/x-httpd-ea-php81", "text/x-php",
+                  "application/zip"):
             with self.subTest(tipo=t):
                 self.assertEqual(tipo(t).causa, "virou-arquivo")
                 # quem vigia um .zip de propósito quer só saber se ele abre; o PHP do site nunca é para baixar
@@ -107,13 +108,15 @@ class BoaQuePareceQuebrada(unittest.TestCase):
         for t in ("application/pdf", "Application/PDF; charset=binary", "image/jpeg", "video/mp4", "audio/mpeg"):
             with self.subTest(tipo=t):
                 self.assertEqual(tipo(t).estado, "ok", "o navegador mostra na tela")
+        self.assertEqual(tipo("application/vnd.php.serialized", ref={}).estado, "ok", "é resposta de sistema, não o código do site")
 
     def test_codigo_do_site_a_mostra_e_defeito_desde_a_primeira_visita(self):
         """A hospedagem parou de rodar o PHP e entrega o arquivo como texto: responde 200, tem bastante texto, e ninguém compra ali."""
         php = "<?php\nnamespace Kiwi;\ndefine('WP_USE_THEMES', true);\nrequire __DIR__ . '/wp-blog-header.php';\n"
         misturado = "<?php require 'topo.php'; ?>\n" + BOA
         for tipo in ("text/plain", "Text/Plain", "text/plain; charset=utf-8", " text/plain"):
-            for pagina in (php, misturado, BOA, "\ufeff\r\n" + BOA):
+            for pagina in (php, misturado, BOA, "\ufeff\r\n" + BOA, "<!-- topo -->\n" + BOA, "<title>Kiwi</title><p>Oi</p>",
+                           '<?xml version="1.0"?>\n<!-- a --> <!-- b -->\n' + BOA, f"<!--{'x' * 9000}-->" + php, "<meta charset='utf-8'><p>Oi</p>"):
                 for ref in ({}, CONHECIDA):
                     with self.subTest(tipo=tipo, pagina=pagina[:20], conhecida=bool(ref)):
                         l = ler(pagina, ref=ref, cabecalhos={"Content-Type": tipo})
@@ -147,7 +150,7 @@ class BoaQuePareceQuebrada(unittest.TestCase):
     def test_pagina_que_nao_fecha_o_html_tambem_e_pagina_conhecida(self):
         ref = {}
         for _ in range(3):
-            ref = avaliacao.aprender(ref, ler(BOA.replace("</html>", ""), cabecalhos={"Content-Type": "text/html"}))
+            ref = avaliacao.aprender(ref, ler(BOA.replace("</html>", ""), cabecalhos={"Content-Type": "text/html"}), 0.0)
         self.assertEqual(ler("", ref=ref, e_html=False, cabecalhos={"Content-Type": "application/json"}).causa, "virou-codigo")
         self.assertEqual(ler("", ref=ref, e_html=False, cabecalhos={"Content-Type": "application/zip"}).causa, "virou-arquivo")
 
@@ -155,14 +158,67 @@ class BoaQuePareceQuebrada(unittest.TestCase):
         """Um /saude que responde JSON e, durante uma troca de versão, mostra a página de aviso da hospedagem."""
         def json():
             return ler("", ref=ref, e_html=False, cabecalhos={"Content-Type": "application/json"})
+        for ritmo in (60, 600, 7200):
+            with self.subTest(segundos_entre_as_visitas=ritmo):
+                ref, agora = {}, 1_800_000_000.0
+                for l in [json] * 5 + [ler] * 4 + [json]:
+                    l = l()
+                    self.assertEqual(l.estado, "ok")
+                    ref, agora = avaliacao.aprender(ref, l, agora), agora + ritmo
+                comeco = agora
+                while agora - comeco < 30 * 3600:
+                    ref = avaliacao.aprender(ref, ler(ref=ref), agora)
+                    virou = "virou-codigo" if agora - comeco >= 86400 else ""
+                    self.assertEqual(json().causa, virou, "só depois de um dia inteiro como página ele passa a ser página")
+                    agora += ritmo
+
+    def test_um_pdf_no_meio_nao_faz_esquecer_que_ali_ha_uma_pagina(self):
         ref = {}
-        for l in [json] * 5 + [ler] * 4 + [json]:
-            l = l()
-            self.assertEqual(l.estado, "ok")
-            ref = avaliacao.aprender(ref, l)
-        for _ in range(300):
-            ref = avaliacao.aprender(ref, ler(ref=ref))
-        self.assertEqual(json().causa, "virou-codigo", "depois de um dia inteiro como página, passa a ser página")
+        for i in range(12):
+            pdf = ler("", ref=ref, e_html=False, cabecalhos={"Content-Type": "application/pdf"})
+            ref = avaliacao.aprender(ref, pdf if i == 5 else ler(ref=ref), 1_800_000_000.0 + 300 * i)
+        self.assertEqual(ler("", ref=ref, e_html=False, cabecalhos={"Content-Type": "application/json"}).causa, "virou-codigo")
+
+    def test_json_nunca_ensina_que_ali_ha_uma_pagina(self):
+        """Há sistema que manda JSON dizendo que é página, e o que responde 403 de propósito. O dia em que alguém acerta o tipo não é queda."""
+        certo = {"Content-Type": "application/json"}
+        for corpo, status, cabecalhos, ref in ((' {"status": "ok"}', 200, {"Content-Type": "text/html"}, {}), ("[1, 2, 3]", 200, {"Content-Type": "text/html"}, {}),
+                                               ('{"erro": "sem chave"}', 403, certo, {"aceitas": ["http-403"]})):
+            with self.subTest(corpo=corpo):
+                for i in range(12):
+                    l = ler(corpo, status, ref=ref, cabecalhos=cabecalhos)
+                    self.assertEqual(l.estado, "ok")
+                    ref = avaliacao.aprender(ref, l, 1_800_000_000.0 + 300 * i)
+                self.assertEqual(ler("", ref=ref, e_html=False, cabecalhos=certo).estado, "ok")
+
+    def test_texto_puro_ainda_e_lido(self):
+        texto = {"Content-Type": "text/plain"}
+        for corpo in ("OK", "1"):
+            self.assertEqual(ler(corpo, cabecalhos=texto).estado, "ok", "é a resposta inteira, não uma página vazia")
+            self.assertEqual(ler(corpo, cabecalhos={"Content-Type": "text/html"}).causa, "em-branco")
+        self.assertEqual(ler(" \n", cabecalhos=texto).causa, "em-branco")
+        for ref in ({}, CONHECIDA):
+            self.assertEqual(ler("Internal Server Error", ref=ref, cabecalhos=texto).causa, "erro-na-tela", "a notícia é o erro, não o jeito como ele veio")
+
+    def test_assim_mesmo_vale_para_o_jeito_de_vir_e_nao_para_o_que_vem(self):
+        texto = {"Content-Type": "text/plain"}
+        ref = avaliacao.aceitar({**CONHECIDA, "sinais": {"whatsapp": 9}}, "virou-codigo")
+        self.assertEqual(ler("Estamos funcionando.", ref=ref, cabecalhos=texto).estado, "ok", "o botão que saiu junto não é outra notícia")
+        self.assertEqual(ler("Error establishing a database connection", ref=ref, cabecalhos=texto).causa, "banco-de-dados")
+        self.assertEqual(ler(" ", ref=ref, cabecalhos=texto).causa, "em-branco")
+
+    def test_assim_mesmo_deixa_de_valer_depois_de_um_dia_como_pagina(self):
+        def texto():
+            return ler(TEXTO, ref=ref, cabecalhos={"Content-Type": "text/plain"})
+        ref, agora = avaliacao.aceitar(CONHECIDA, "virou-codigo"), 1_800_000_000.0
+        for _ in range(500):
+            ref, agora = avaliacao.aprender(ref, texto(), agora), agora + 300
+        self.assertEqual(texto().estado, "ok")
+        comeco = agora
+        while agora - comeco < 30 * 3600:
+            ref = avaliacao.aprender(ref, ler(ref=ref), agora)
+            self.assertEqual(texto().estado, "quebrada" if agora - comeco >= 86400 else "ok", (agora - comeco) / 3600)
+            agora += 300
 
     def test_texto_obrigatorio_vale_tambem_em_endereco_de_sistema(self):
         com = config.replace(SITE, precisa_ter='"status": "ok"')
@@ -174,12 +230,22 @@ class BoaQuePareceQuebrada(unittest.TestCase):
         self.assertEqual(json("").causa, "texto-sumiu", "resposta vazia não tem o texto")
         self.assertEqual(ler("", site=com, e_html=False, cabecalhos={"Content-Type": "application/pdf"}).estado, "ok")
         self.assertEqual(ler("", site=com, ilegivel=True).estado, "ok", "o que não deu para ler não acusa ninguém")
+        self.assertEqual(json('{"lista": [1, 2', enorme=True).estado, "ok", "o texto pode vir depois do limite de leitura")
+
+    def test_texto_obrigatorio_escrito_do_jeito_que_o_json_escreve(self):
+        com = config.replace(SITE, precisa_ter="Pães 🥐 em kiwi.example/loja")
+        dados = r'{"frase": "P\u00e3es \ud83e\udd50 em kiwi.example\/loja", "torto": "\ud83e \q"}'
+        json = {"Content-Type": "application/json"}
+        self.assertEqual(ler("", site=com, e_html=False, texto=dados, cabecalhos=json).estado, "ok")
+        self.assertEqual(ler("", site=com, e_html=False, texto=dados.replace("loja", "casa"), cabecalhos=json).causa, "texto-sumiu")
+        self.assertEqual(ler(BOA + f"<script>window.loja = {dados}</script>", site=com).estado, "ok")
+        self.assertEqual(ler("", 302, aplicativo=True, site=com).causa, "texto-sumiu")
 
     def test_texto_obrigatorio_vale_no_que_a_pessoa_disse_que_e_assim_mesmo(self):
         com = config.replace(SITE, precisa_ter="Escolha o seu pedido")
         for causa, cabecalhos in (("virou-codigo", {"Content-Type": "text/plain"}),
                                   ("virou-arquivo", {"Content-Type": "text/html", "Content-Disposition": "attachment"})):
-            aceita = {**CONHECIDA, "aceitas": [causa]}
+            aceita = avaliacao.aceitar(CONHECIDA, causa)
             with self.subTest(causa=causa):
                 self.assertEqual(ler("Escolha o SEU pedido", site=com, ref=aceita, cabecalhos=cabecalhos).estado, "ok")
                 self.assertEqual(ler("Em manutenção", site=com, ref=aceita, cabecalhos=cabecalhos).causa, "texto-sumiu")
@@ -190,6 +256,8 @@ class BoaQuePareceQuebrada(unittest.TestCase):
         self.assertEqual(ler(html("Kiwi", ""), aplicativo=True).estado, "ok", "página vazia que só chama o WhatsApp")
         self.assertEqual(ler(html("Kiwi", "<h1>Internal Server Error</h1>"), aplicativo=True).causa, "erro-na-tela")
         self.assertEqual(ler("", 302).estado, "fora")
+        com = config.replace(SITE, precisa_ter="Escolha o seu pedido")
+        self.assertEqual(ler("", 302, aplicativo=True, site=com).causa, "texto-sumiu", "a página com o texto deu lugar ao WhatsApp")
 
     def test_arquivo_que_nao_e_pagina_basta_abrir(self):
         self.assertEqual(ler("", e_html=False).estado, "ok")
@@ -271,7 +339,7 @@ class MudouDeUmaVisitaParaOutra(unittest.TestCase):
     def test_botao_do_whatsapp_que_sumiu_vira_atencao_e_nao_queda(self):
         ref = {}
         for _ in range(3):
-            ref = avaliacao.aprender(ref, ler(BOA + "<a href='https://wa.me/5500000000000'>Pedir</a>"))
+            ref = avaliacao.aprender(ref, ler(BOA + "<a href='https://wa.me/5500000000000'>Pedir</a>"), 0.0)
         l = ler(ref=ref)
         self.assertEqual((l.estado, l.causa, l.grupo), ("atencao", "sinal-whatsapp", "atencao"))
         self.assertEqual(ler(ref=avaliacao.aceitar(ref, "sinal-whatsapp")).estado, "ok")
@@ -279,11 +347,11 @@ class MudouDeUmaVisitaParaOutra(unittest.TestCase):
     def test_sinal_que_ora_aparece_ora_nao_nao_incomoda(self):
         ref = {}
         for i in range(12):
-            ref = avaliacao.aprender(ref, ler(BOA + ("<a href='tel:0'>Ligar</a>" if i % 2 else "")))
+            ref = avaliacao.aprender(ref, ler(BOA + ("<a href='tel:0'>Ligar</a>" if i % 2 else "")), 0.0)
         self.assertEqual(ler(ref=ref).estado, "ok")
 
     def test_leitura_ruim_nao_ensina_nada(self):
-        self.assertEqual(avaliacao.aprender(CONHECIDA, ler("", 500)), CONHECIDA)
+        self.assertEqual(avaliacao.aprender(CONHECIDA, ler("", 500), 0.0), CONHECIDA)
 
     def test_aceitar_a_mudanca_faz_dela_o_normal(self):
         mudou = ler(final="https://loja-nova.example/lp", ref=CONHECIDA)

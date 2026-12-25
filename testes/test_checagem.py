@@ -65,7 +65,7 @@ class Caminho(ComServidor):
     def test_hospedagem_que_entrega_o_arquivo_em_vez_da_pagina(self):
         ref = {}
         for _ in range(3):
-            ref = avaliacao.aprender(ref, checagem.checar(SITE, ref))
+            ref = avaliacao.aprender(ref, checagem.checar(SITE, ref), 0.0)
         self.servidor.rotas["/lp"] = (200, "<?php require 'pagina.php';", {"Content-Type": "application/x-httpd-php"})
         l = checagem.checar(SITE, ref)
         self.assertEqual((l.estado, l.causa), ("quebrada", "virou-arquivo"))
@@ -104,6 +104,23 @@ class Caminho(ComServidor):
     def test_pagina_que_abre_o_aplicativo_do_whatsapp(self):
         self.servidor.rotas["/lp"] = (302, BOA, {"Location": "whatsapp://send?phone=0"})
         self.assertNotEqual(checagem.visitar(SITE.endereco).falha, "resposta-invalida")
+        for destino in ("whatsapp://send?phone=0", "vnd.youtube://watch?v=0", "tel:+550000000000", "intent://send#Intent;end", "fb-messenger://user/0"):
+            self.servidor.rotas["/lp"] = (302, "", {"Location": destino})
+            self.assertEqual(checagem.checar(SITE).estado, "ok", destino)
+
+    def test_destino_digitado_errado_nao_e_aplicativo(self):
+        for destino in ("htttps://kiwi.example/promo", "ttps://kiwi.example/promo", "httos://kiwi.example/promo", "kiwi.example:443/promo",
+                        "localhost:8080/promo", "about:blank", "ftp://kiwi.example/promo"):
+            with self.subTest(destino):
+                self.servidor.rotas["/lp"] = lambda p, d=destino: (302, "", {"Location": d})
+                self.assertEqual(checagem.checar(SITE).estado, "fora")
+
+    def test_tipo_repetido_vale_o_ultimo_que_diz_algo_como_no_navegador(self):
+        for tipo, causa in ((["text/plain"], "virou-codigo"), ("text/html, text/plain", "virou-codigo"), ("text/plain, text/html; charset=utf-8", ""),
+                            (["*/*"], ""), (["lixo"], "")):
+            with self.subTest(tipo=tipo):
+                self.servidor.rotas["/lp"] = (200, BOA, {"Content-Type": tipo})
+                self.assertEqual(checagem.checar(SITE).causa, causa)
 
     def test_pagina_que_vira_codigo_na_tela(self):
         def cru(tipo, corpo):
@@ -149,6 +166,7 @@ class Conteudo(ComServidor):
         for corpo, cab in ((html("Pães e bolos", TEXTO).encode("cp1252"), {"Content-Type": "text/html"}),
                            (html("Pães e bolos", TEXTO).encode("utf-8"), {"Content-Type": "text/html"}),
                            (html("Pães e bolos", TEXTO).encode("latin-1"), {"Content-Type": "text/html; charset=ISO-8859-1"}),
+                           (html("Pães e bolos", TEXTO).encode("utf-8"), {"Content-Type": "text/html; charset=undefined"}),
                            (html("Pães e bolos", TEXTO).encode("utf-8-sig"), {"Content-Type": "text/html; charset=errado"})):
             self.servidor.rotas["/lp"] = (200, corpo, cab)
             self.assertEqual(checagem.checar(SITE).titulo, "Pães e bolos")
@@ -180,7 +198,7 @@ class Conteudo(ComServidor):
             p.canal.wfile.write(b"%x\r\n%s\r\n" % (len(pedaco), pedaco))
         ref = {}
         for _ in range(3):
-            ref = avaliacao.aprender(ref, checagem.checar(SITE, ref))
+            ref = avaliacao.aprender(ref, checagem.checar(SITE, ref), 0.0)
         self.servidor.rotas["/lp"] = morre
         self.assertEqual(checagem.checar(SITE, ref).causa, "cortada")
 
@@ -191,9 +209,9 @@ class Defesa(ComServidor):
     def test_pagina_hostil_nao_segura_o_vigia(self):
         for corpo in ("<" * 200_000, "<meta " * 30_000, "<!--x>" * 30_000, "<![endif]-->" * 30_000, "<a b=\"" * 30_000, "<script>" * 30_000,
                       "a: fatal error: " * 20_000, "<title>" + " |" * 50_000, "404 " * 50_000, "<h1>" + "erro " * 40_000 + "</h1>",
-                      "<div>" * 100_000):
+                      "<div>" * 100_000, "\ufdfa" * 600_000, ("texto", "<!--x-->" * 60_000), ("texto", "<!--" * 100_000), ("texto", "<?xml " * 60_000)):
             with self.subTest(corpo=corpo[:30]):
-                self.servidor.rotas["/lp"] = corpo
+                self.servidor.rotas["/lp"] = (200, corpo[1], {"Content-Type": "text/plain"}) if isinstance(corpo, tuple) else corpo
                 comeco = time.monotonic()
                 checagem.checar(SITE)
                 self.assertLess(time.monotonic() - comeco, 4)

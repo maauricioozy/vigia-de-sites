@@ -328,7 +328,7 @@ config.exemplo.toml   every option, commented
 
 | Command | What it does |
 |---|---|
-| `python -m unittest` | Runs the tests. There are about 240, in one or two minutes |
+| `python -m unittest` | Runs the tests. There are about 270, in one or two minutes |
 | `python -m vigia --demo` | Opens the demo |
 | `python -m vigia --conferir https://example.com` | Visits the page once and shows the result in the terminal |
 | `python -m vigia --pasta data` | Uses another data folder, to test without touching yours |

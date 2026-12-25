@@ -7,7 +7,10 @@
 - Página que passa a mandar um arquivo para baixar também. É o que acontece quando a hospedagem para de rodar o PHP do site.
 - Página que cai, volta lenta e cai de novo continua em um aviso só, e o aviso da volta não se perde mais.
 - O tempo com o computador dormindo, desligado ou sem internet deixou de contar como página fora, nos avisos e nos números do painel.
+- A internet daqui que cai no meio das visitas não vira aviso de página fora. Antes, bastava outra página ter aberto há menos de um minuto e meio.
+- Página que alterna erro e bloqueio fica em um aviso só, e quem cai e já voltou não aparece mais na conta das páginas com problema.
 - Página que manda direto para o WhatsApp ou para o telefone conta como no ar. Antes, aparecia como "erro 302".
+- O texto obrigatório também vale em endereço que responde JSON ou texto puro, mesmo quando o acento vem escrito em código.
 - O botão Testar agora e o painel passaram a dar a mesma resposta.
 
 ## 1.0.0 (23/12/2026)

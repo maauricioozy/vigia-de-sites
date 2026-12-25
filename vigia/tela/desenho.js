@@ -297,7 +297,8 @@ export function quedas(s, todas) {
       el("tbody", null, visiveis.map(i => el("tr", { "data-k": i.id },
         el("td.num", null, quando(i.inicio, s.agora)), el("td", null, i.nome),
         el("td", null, i.frase, i.so_para && ` ${s.frases.so_para[i.so_para].split(". ")[0]}.`),
-        el("td.num", null, i.fim ? duracao(i.fim - i.inicio) : el("em", null, "agora")))))),
+        el("td.num", null, i.fim ? duracao(i.fim - i.inicio) : el("em", null, "agora"),
+          i.parado >= 60 && el("small", null, `${duracao(i.parado)} sem vigiar`)))))),
     lista.length > visiveis.length && el("div.botoes", null, botao(`Ver todas (${lista.length})`, "todas")));
 }
 

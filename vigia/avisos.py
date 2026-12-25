@@ -96,15 +96,17 @@ def montar(eventos: list[dict], agora: float) -> tuple[str, str]:
     if len(eventos) == 1:
         e = eventos[0]
         return titulo_do_evento(e), "\n".join(_linhas(e, agora))
-    quedas = sum(1 for e in eventos if e["tipo"] == "abriu" and e.get("grupo") == "queda")
-    voltas = sum(1 for e in eventos if e["tipo"] == "fechou")
-    outros = len(eventos) - quedas - voltas
+    # de cada página vale a última notícia: quem caiu e já voltou não pede para pausar o anúncio
+    ultima = {(e.get("site"), e["nome"]): e for e in eventos if e.get("grupo") == "queda" and e["tipo"] != "lembrete"}
+    caidas = [e for e in ultima.values() if e["tipo"] == "abriu"]
+    quedas, voltas = len(caidas), len(ultima) - len(caidas)
+    outros = sum(1 for e in eventos if e.get("grupo") != "queda" or e["tipo"] == "lembrete")
     partes = [f"{quedas} {'página' if quedas == 1 else 'páginas'} com problema"] * bool(quedas)
     partes += [f"{voltas} {'voltou' if voltas == 1 else 'voltaram'}"] * bool(voltas)
     partes += [f"{outros} {'outro aviso' if outros == 1 else 'outros avisos'}"] * bool(outros)
     titulo = ("🔴 " if quedas else "🟢 " if voltas and not outros else "🟡 ") + ", ".join(partes)
     corpo = []
-    verba = sum(e.get("verba") or 0 for e in eventos if e["tipo"] == "abriu" and e.get("grupo") == "queda" and e.get("anuncio") != "nao")
+    verba = sum(e.get("verba") or 0 for e in caidas if e.get("anuncio") != "nao")
     if verba:
         corpo.append(f"Verba apontando para essas páginas: {frases.dinheiro(verba, eventos[0]['moeda'])} por dia. Pause os anúncios até resolver.")
     for e in eventos:

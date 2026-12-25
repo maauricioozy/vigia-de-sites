@@ -89,6 +89,13 @@ class RegraDeIncidente(unittest.TestCase):
     def test_bloqueio_nao_prova_que_o_site_voltou(self):
         self.assertEqual([e[1] for e in rodar([Q] * 10 + [B] * 10)], ["abriu"])
 
+    def test_bloqueio_no_meio_da_queda_nao_recomeca_nada(self):
+        self.assertEqual([e[1] for e in rodar([Q] * 10 + ([B] * 3 + [Q] * 3) * 20 + [O] * 40)], ["abriu", "fechou"])
+
+    def test_quem_falha_sem_parar_por_mais_que_a_janela_nao_esta_caindo_e_voltando(self):
+        eventos = rodar([Q] * 100 + [O] * 10 + [Q] * 100, regras=Regras(confirmar=3600))
+        self.assertEqual([(e[1], e[4]) for e in eventos], [("abriu", False), ("fechou", False), ("abriu", False)])
+
     def test_bloqueio_demora_mais_para_virar_aviso(self):
         self.assertEqual(rodar([B] * 30), [])
         self.assertEqual([e[1] for e in rodar([B] * 32)], ["abriu"])

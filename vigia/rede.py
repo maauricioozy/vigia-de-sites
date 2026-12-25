@@ -382,6 +382,12 @@ def pedir(metodo: str, endereco: str, cabecalhos: dict | None = None, corpo: byt
                 break
         cortado = cortado or not b and bool(r.length)    # prometeu um tamanho e mandou menos
         aberto, ilegivel = _abrir_corpo(b"".join(partes), r.headers.get("Content-Encoding", ""))
+        # Content-Type repetido, ou com vírgula: vale o último que diz algo, como no navegador
+        tipos = [t.strip() for linha in r.headers.get_all("Content-Type") or () for t in linha.split(",")]
+        validos = [t for t in tipos if "/" in t.split(";")[0] and not t.lower().startswith(("*/*", "unknown/", "application/unknown"))]
+        if len(tipos) > 1 and validos:
+            del r.headers["Content-Type"]
+            r.headers["Content-Type"] = validos[-1]
         return Resposta(status=r.status, cabecalhos=r.headers, corpo=aberto, cortado=cortado, enorme=total >= LIMITE_BYTES, ilegivel=ilegivel,
                         certificado=certificado, cookies=r.headers.get_all("Set-Cookie") or [], ip=ip)
     except TimeoutError:

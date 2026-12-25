@@ -11,7 +11,7 @@ from dataclasses import dataclass
 PESO = {"ok": 0, "atencao": 1, "lentidao": 1, "bloqueio": 2, "queda": 3}
 # o que uma leitura desmente: página lenta é página que abre, então derruba a suspeita de queda
 DESMENTE = {"ok": ("queda", "bloqueio", "lentidao", "atencao"), "lentidao": ("queda", "bloqueio", "atencao"),
-            "atencao": ("queda", "bloqueio", "lentidao"), "queda": ("lentidao", "atencao"), "bloqueio": ()}
+            "atencao": ("queda", "bloqueio", "lentidao"), "queda": ("bloqueio", "lentidao", "atencao"), "bloqueio": ()}
 
 
 @dataclass(frozen=True)
@@ -59,6 +59,7 @@ def avancar(e: dict, grupo: str, causa: str, ts: float, regras: Regras) -> tuple
     if aberto:
         if grupo == aberto["grupo"]:
             aberto.update(boas=0, primeira_boa=None, causa_agora=causa, vezes=aberto["vezes"] + 1)
+            aberto.pop("parado", None)      # vista com problema depois da parada: não foi ali que ela voltou
             if aberto["instavel"]:
                 # quem foi avisado de que ela cai e volta precisa saber quando ela cai de vez: a decisão sobre o anúncio muda.
                 # O prazo é a mesma janela que diz se uma página cai e volta, e a notícia sai uma vez só por incidente.
@@ -97,9 +98,10 @@ def avancar(e: dict, grupo: str, causa: str, ts: float, regras: Regras) -> tuple
         sequencias = sum(1 for i, x in enumerate(e["hora"]) if x[1] and (i == 0 or not e["hora"][i - 1][1]))
         if not seguida and len(ruins) >= 5 and sequencias >= 3:
             # cai, volta, cai: nunca chega a três seguidas, mas quem clica no anúncio está perdendo a página
-            seguida, instavel, inicio, vezes = True, True, ruins[0], len(ruins)
-        if e["ultima_volta"] is not None and s["inicio"] - e["ultima_volta"] < regras.janela:
-            instavel = True
+            seguida, instavel, vezes = True, True, len(ruins)
+            inicio = next((t for t in ruins if t > (e["ultima_volta"] or 0)), s["inicio"])      # a queda anterior já foi contada
+        if e["ultima_volta"] is not None and s["inicio"] - e["ultima_volta"] < regras.janela and ts - s["inicio"] < regras.janela:
+            instavel = True         # quem falha há mais de uma hora sem parar não está caindo e voltando
     if not seguida:
         return e, eventos
     if e["incidente"]:

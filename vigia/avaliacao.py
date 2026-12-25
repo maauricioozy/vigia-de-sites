@@ -43,8 +43,23 @@ class Leitura:
 
 def simples(texto: str) -> str:
     """Sem acento, sem maiúscula e com espaço único, para comparar textos."""
-    sem = "".join(c for c in unicodedata.normalize("NFKD", texto) if not unicodedata.combining(c))
+    # em pedaços: num texto enorme, o normalize do Python demora minutos com letra que vira várias (U+FDFA)
+    aberto = "".join(unicodedata.normalize("NFKD", texto[i:i + 4096]) for i in range(0, len(texto), 4096))
+    sem = "".join(c for c in aberto if not unicodedata.combining(c))
     return re.sub(r"\s+", " ", sem.replace("’", "'").replace("…", "...")).strip().lower()
+
+
+def _sem_escapes(texto: str) -> str:
+    """JSON e JavaScript escrevem é como \\u00e9 e / como \\/: a pessoa procura o texto como ele aparece."""
+    def abrir(m: re.Match) -> str:
+        return chr(int(m[1], 16)) if m[1] else {"n": "\n", "t": "\t", "r": "\r"}.get(m[2], m[2])
+    return re.sub(r"\\(?:u([0-9a-fA-F]{4})|(.))", abrir, texto).encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+
+
+def _falta(procurado: str, *onde: str) -> bool:
+    """O texto que a pessoa pediu não está em nenhum destes lugares."""
+    procurado = simples(procurado)
+    return not any(procurado in simples(t) or "\\" in t and procurado in simples(_sem_escapes(t)) for t in onde)
 
 
 # ------------------------------------------------------------------ o que há na página
@@ -309,18 +324,21 @@ def _mudou(v, l: Leitura, site, ref: dict) -> str:
 
 # ------------------------------------------------------------------ o que o navegador faz com a resposta
 
-UM_DIA = 288                    # visitas de cinco em cinco minutos
+UM_DIA = 86400
 # sem um "tipo/subtipo" que diga algo, o navegador decide pelo começo do conteúdo
 TIPO_QUE_DIZ_ALGO = re.compile(r"(?!(?:unknown|application)/unknown\b)[\w.+-]+/[\w.+-]+")
 TIPO_DE_PAGINA = re.compile(r"[^;]*(?:html|[/+]xml\b)")
 TIPO_DE_MIDIA = re.compile(r"(?:image|video|audio)/|application/pdf")
 TIPO_DE_CODIGO = re.compile(r"text/plain|[^;]*(?:json|javascript|css)")
 COMECO_DE_PAGINA = re.compile(r"<(?:[a-z!]|\?xml)", re.I)
-CODIGO_DE_PAGINA = re.compile(r"<(?:\?php|!doctype\s+html|html|head|body)\b", re.I)
+# antes do código pode vir espaço, comentário e a linha do XML. O "+" e o "?>" não deixam voltar atrás: sem eles, uma página só de
+# comentários seguraria o vigia
+CODIGO_DE_PAGINA = re.compile(r"(?>[\s\ufeff]+|<!--.*?-->|<\?xml\b[^>]*>)*+<(?:\?php|!doctype\s+html|html|head|body|meta|title)\b", re.I | re.S)
 
 
 def le_conteudo(tipo: str) -> bool:
-    """Página, texto puro e resposta sem tipo: o que vem dentro diz se está boa. PDF, imagem e JSON bastam abrir."""
+    """Página, texto puro e resposta sem tipo: o que vem dentro diz se está boa. PDF e imagem bastam abrir. JSON também, a não ser
+    que a pessoa tenha pedido um texto."""
     tipo = tipo.strip().lower()
     if TIPO_DE_MIDIA.match(tipo):
         return False
@@ -369,8 +387,11 @@ def avaliar(v, site, ref: dict | None = None, lenta_a_partir_de: float = 8, limi
     l.sinais = tuple(n for n, r in SINAIS.items() if r.search(v.html)) + (("formulario",) if pag.formulario else ())
 
     if v.aplicativo and not pag.texto:
+        # mandou abrir o WhatsApp ou o telefone: não há página para conferir, só o texto que a pessoa pediu
+        if site.precisa_ter and _falta(site.precisa_ter, v.html):
+            return problema("quebrada", "texto-sumiu", texto=site.precisa_ter)
         l.arquivo = True
-        return l                # mandou abrir o WhatsApp ou o telefone: não há página para conferir
+        return l
     if _robo(v, pag, titulo):
         return l if "robo" in aceitas else problema("bloqueada", "robo")
     if v.status in (403, 406, 429):
@@ -379,27 +400,30 @@ def avaliar(v, site, ref: dict | None = None, lenta_a_partir_de: float = 8, limi
     if not 200 <= v.status < 300:
         return problema("fora", f"http-{v.status}")
     como = como_abre(v)
-    l.arquivo = como != "pagina"
+    l.arquivo = como != "pagina" or _comeco(v).startswith(("{", "["))       # há sistema que manda JSON dizendo que é página
     causa = {"codigo": "virou-codigo", "arquivo": "virou-arquivo"}.get(como, "")
     if causa and causa not in aceitas:
         # O código do próprio site à mostra é defeito desde a primeira visita. O resto, só em endereço que costuma abrir como
         # página: JSON, planilha e texto puro vigiados de propósito bastam abrir
-        cru = "php" in v.cabecalho("Content-Type").lower() or como == "codigo" and bool(CODIGO_DE_PAGINA.match(_comeco(v)))
+        tipo = v.cabecalho("Content-Type").lower()
+        cru = "php" in tipo and "serialized" not in tipo or como == "codigo" and bool(CODIGO_DE_PAGINA.match(v.html[:20000]))
         if cru or ref.get("paginas", ref.get("fechava", 0)) >= 3 and not ref.get("arquivo"):
-            return problema("quebrada", causa)
-    if not v.e_html or v.ilegivel or como == "midia" or causa in aceitas:
-        conteudo = None if v.ilegivel else v.html if v.e_html else v.texto
-        if site.precisa_ter and conteudo is not None and simples(site.precisa_ter) not in simples(conteudo):
+            # "Internal Server Error" em texto puro é erro do servidor, e dizer isso ajuda mais
+            dentro = "" if cru or not v.e_html else _quebrada(v, pag, titulo)
+            return problema("quebrada", causa if dentro in ("", "em-branco", *aceitas) else dentro)
+    if not v.e_html or v.ilegivel:
+        # numa resposta enorme, lida só até o limite, o texto pode vir depois
+        if site.precisa_ter and v.texto is not None and not v.enorme and _falta(site.precisa_ter, v.texto):
             return problema("quebrada", "texto-sumiu", texto=site.precisa_ter)
         return l
 
     causa = _quebrada(v, pag, titulo)
+    if causa == "em-branco" and como != "pagina" and v.html.strip():
+        causa = ""      # "OK" e "1" em texto puro são a resposta inteira, não uma página vazia
     if causa and causa not in aceitas:
         return problema("quebrada", causa)
-    if site.precisa_ter:
-        procurado = simples(site.precisa_ter)
-        if procurado not in simples(pag.texto + " " + pag.titulo) and procurado not in simples(v.html):
-            return problema("quebrada", "texto-sumiu", texto=site.precisa_ter)
+    if site.precisa_ter and _falta(site.precisa_ter, pag.texto + " " + pag.titulo, v.html):
+        return problema("quebrada", "texto-sumiu", texto=site.precisa_ter)
     pedido = urlsplit(site.endereco).path.lower()
     if re.search(r"/wp-login\.php$", l.caminho) and "wp-login" not in pedido and "pede-login" not in aceitas:
         return problema("quebrada", "pede-login")
@@ -407,7 +431,7 @@ def avaliar(v, site, ref: dict | None = None, lenta_a_partir_de: float = 8, limi
     if causa and causa not in aceitas:
         return problema("quebrada", causa)
 
-    l.monta_com_js = l.tamanho < 40 and not pag.visuais and bool(pag.scripts or pag.codigo > 400)
+    l.monta_com_js = como == "pagina" and l.tamanho < 40 and not pag.visuais and bool(pag.scripts or pag.codigo > 400)
     if l.monta_com_js:
         l.scripts = tuple(s for s in pag.scripts if not SO_MEDICAO.search(s))
     if v.segundos >= lenta_a_partir_de:
@@ -418,7 +442,7 @@ def avaliar(v, site, ref: dict | None = None, lenta_a_partir_de: float = 8, limi
     return l
 
 
-def aprender(ref: dict, l: Leitura) -> dict:
+def aprender(ref: dict, l: Leitura, agora: float) -> dict:
     """Atualiza o que é normal nesta página. Só leitura boa ensina."""
     if l.estado != "ok" or not l.status:
         return ref
@@ -426,9 +450,17 @@ def aprender(ref: dict, l: Leitura) -> dict:
     novo["host"], novo["caminho"] = l.host, l.caminho
     novo["tamanhos"] = ([*ref.get("tamanhos", []), l.tamanho])[-7:]
     novo["fechava"] = min(9, ref.get("fechava", 0) + 1) if l.fecha else 0
-    # endereço de sistema que mostra uma página por um tempo não vira página: só depois de um dia inteiro assim
-    novo["paginas"] = 0 if l.arquivo else min(9, ref.get("paginas", ref.get("fechava", 0)) + 1)
-    novo["arquivo"] = UM_DIA if l.arquivo else max(0, ref.get("arquivo", 0) - 1)
+    # Endereço de sistema que mostra uma página por um tempo não vira página: só depois de um dia inteiro assim, contado da
+    # primeira vez que ele abriu como página. E página conhecida que entrega um PDF uma vez continua sendo página.
+    era = ref.get("paginas", ref.get("fechava", 0))
+    novo["paginas"] = 0 if l.arquivo or l.status >= 400 else min(9, era + 1)
+    if l.arquivo and era < 3 or ref.get("arquivo") and not era:
+        novo["arquivo"] = agora
+    elif agora - ref.get("arquivo", 0) >= UM_DIA:
+        novo["arquivo"] = 0
+    if novo["paginas"] >= 9 and not novo.get("arquivo") and ref.get("aceitas"):
+        # voltou a ser página: se virar arquivo de novo, é notícia de novo
+        novo["aceitas"] = [c for c in ref["aceitas"] if c not in ("virou-codigo", "virou-arquivo")]
     antes = ref.get("sinais") or {}
     novo["sinais"] = {s: min(9, antes.get(s, 0) + 1) for s in l.sinais}
     return novo
@@ -440,6 +472,9 @@ def aceitar(ref: dict, causa: str, l: Leitura | None = None) -> dict:
     if causa in ("outro-site", "foi-para-a-inicial", "encolheu", "cortada", "virou-codigo", "virou-arquivo"):
         for k in ("host", "caminho", "tamanhos", "fechava", "paginas"):
             novo.pop(k, None)
+    if causa in ("virou-codigo", "virou-arquivo"):
+        novo.pop("sinais", None)
+        novo["arquivo"] = 1.0       # a próxima visita acerta a hora: só um dia inteiro como página desfaz o que a pessoa disse
     if causa.startswith("sinal-"):
         novo["sinais"] = {k: v for k, v in (ref.get("sinais") or {}).items() if k != causa[6:]}
     elif causa not in ("outro-site", "foi-para-a-inicial", "encolheu", "cortada"):

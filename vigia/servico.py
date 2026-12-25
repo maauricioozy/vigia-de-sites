@@ -96,8 +96,8 @@ class Vigia:
         for site, dados in self.banco.ler("SELECT site, dados FROM estados"):
             self.estados[site] = bd.json.loads(dados)
             inc = self.estados[site]["maquina"]["incidente"]
-            if inc and inc["instavel"] and "sem_abrir" not in inc:
-                # aberto pela versão 1.0.0, que não guardava desde quando a página não abre
+            if inc and inc["instavel"] and "de_vez" not in inc:
+                # a versão 1.0.0 não guarda desde quando a página não abre, e o que a 1.0.1 guardou pode ter ficado velho com ela
                 linha = self.banco.ler("SELECT MIN(ts) FROM leituras WHERE site = ? AND estado IN ('fora', 'quebrada') AND ts > COALESCE((SELECT "
                                        "MAX(ts) FROM leituras WHERE site = ? AND estado IN ('ok', 'lenta', 'atencao')), 0) AND ts > "
                                        "COALESCE((SELECT MAX(fim) FROM pausas), 0)", (site, site))
@@ -117,6 +117,9 @@ class Vigia:
         self.ultimo_passo: float = self.banco.guardado("ultimo_passo") or relogio()
         self._gravou_passo = 0.0
         self.sem_internet_desde: float | None = self.banco.guardado("sem_internet_desde")
+        if self.sem_internet_desde and (self.ultima_leitura or 0) - self.sem_internet_desde > 600:
+            self.sem_internet_desde = None          # houve visita depois disso: só a volta não ficou gravada
+            self.banco.gravar(bd.guardar("sem_internet_desde", None))
         self._acordou = 0.0                         # quando a ronda voltou da última parada
         self.relogio_errado = 0.0
         self._deu_certo: deque = deque(maxlen=50)   # (instante, site) das leituras que chegaram a uma resposta
@@ -298,6 +301,8 @@ class Vigia:
             self.validades = acertar(self.validades)
             self.proxima = {k: agora for k in self.proxima}
             self._ultimo_despacho = self._ultimo_sinal = -1e9
+            self._deu_certo.clear()                     # prova colhida "no futuro" valeria por horas
+            self._ultima_prova = (-1e9, True, 0.0)
             self._limpou = 0.0
             self._acordou = min(self._acordou, agora)
             if self.sem_internet_desde:
@@ -309,9 +314,9 @@ class Vigia:
         for e in self.estados.values():
             e["maquina"] = incidente.esquecer_suspeitas(e["maquina"])
             aberto = e["maquina"]["incidente"]
-            if aberto:
-                antes = aberto.get("parado")
-                aberto["parado"] = [antes[0] if antes and antes[1] == inicio else inicio, fim]
+            if aberto and fim - inicio >= 60:       # pausa de segundos não muda a hora da volta
+                antes = aberto.get("parado")        # a página não foi vista com problema desde então
+                aberto["parado"] = [antes[0] if antes else inicio, fim]
         self.banco.gravar(("INSERT OR REPLACE INTO pausas VALUES (?, ?, ?)", (inicio, fim, motivo)),
                           *(bd.estado(k, e) for k, e in self.estados.items()))
 
@@ -391,30 +396,39 @@ class Vigia:
             return self._pressa()
         return c.conferir_a_cada_minutos * 60 * self._sorteio(0.9, 1.1)
 
-    def _internet_ok(self, site: cfg.Site, l: avaliacao.Leitura, agora: float) -> bool:
-        """Antes de acusar um site, confere se o problema não é daqui. Outra página que abriu agora há pouco basta como prova."""
+    def _internet_ok(self, site: cfg.Site, l: avaliacao.Leitura, inicio: float) -> bool:
+        """Antes de acusar um site, confere se o problema não é daqui. Só serve prova colhida depois que esta visita começou: a
+        internet pode ter caído há poucos segundos."""
+        certificado = l.causa.startswith("certificado-")    # pode ser o relógio daqui, e isso só quem está fora diz
         with self.trava:
-            outra_abriu = any(0 <= agora - t < 90 and k != site.id for t, k in self._deu_certo)
+            if not certificado:
+                if not self.sem_internet_desde and any(t >= inicio and k != site.id for t, k in self._deu_certo):
+                    return True     # outra página abriu
+                # Resposta com o certificado do próprio site só pode ter vindo dele. No http não dá para saber: no Wi-Fi de hotel,
+                # quem responde é a tela de entrada, que manda para um endereço com certificado também
+                if l.status and l.certificado and site.endereco.lower().startswith("https:"):
+                    self._internet_voltou(inicio)
+                    return True
             quando, tem, desvio = self._ultima_prova
-        if outra_abriu and not self.sem_internet_desde and not l.causa.startswith("certificado-"):
-            return True
-        if not 0 <= agora - quando < 20:
+        if quando < inicio:
+            agora = self.relogio()
             tem, desvio = self._internet()
             self._ultima_prova = (agora, tem, desvio)
         with self.trava:
             if not tem:
                 if not self.sem_internet_desde:
-                    self.sem_internet_desde = agora
-                    self.banco.gravar(bd.guardar("sem_internet_desde", agora))      # o vigia pode ser reiniciado antes de ela voltar
+                    self.sem_internet_desde = inicio
+                    self.banco.gravar(bd.guardar("sem_internet_desde", inicio))     # o vigia pode ser reiniciado antes de ela voltar
                 return False
-            self._internet_voltou(agora)
+            self._internet_voltou(inicio)
             self.relogio_errado = desvio if abs(desvio) > 86400 else 0.0
         # com o relógio do computador errado em mais de um dia, todo certificado bom parece vencido
-        return not (self.relogio_errado and l.causa.startswith("certificado-"))
+        return not (self.relogio_errado and certificado)
 
     def _internet_voltou(self, agora: float) -> None:
         if self.sem_internet_desde:
-            self._pausa(self.sem_internet_desde, agora, "internet")
+            # a visita que prova a volta pode ter começado antes de a internet cair
+            self._pausa(self.sem_internet_desde, max(agora, self.sem_internet_desde), "internet")
             self.sem_internet_desde = None
             self.banco.gravar(bd.guardar("sem_internet_desde", None))
 
@@ -445,7 +459,7 @@ class Vigia:
             e["so_para"] = so_para
         antes = e["maquina"]
         e["maquina"], acontecidos = incidente.avancar(antes, l.grupo, l.causa, ts, self.regras)
-        e["ref"] = avaliacao.aprender(e["ref"], l)
+        e["ref"] = avaliacao.aprender(e["ref"], l, ts)
         e["ultima"] = {"ts": ts, "estado": l.estado, "causa": l.causa, "frase": l.frase, "dica": l.dica, "ms": round(l.segundos * 1000),
                        "status": l.status, "titulo": l.titulo, "sinais": list(l.sinais), "js": l.monta_com_js, "host": l.host,
                        "ip": l.ip or (e["ultima"] or {}).get("ip", ""), "caminho": l.caminho}
@@ -494,7 +508,8 @@ class Vigia:
             if inc["grupo"] == "queda":
                 e["herdado"] = [inc["inicio"], inc.get("parado")]
             return fecha
-        inicio, parado = inc.get("herdado") or [inc["inicio"], inc.get("parado")]
+        inicio, parado = inc.get("herdado") or [inc["inicio"], None]
+        parado = inc.get("parado") or parado
         if inc["grupo"] == "queda" or inc.get("herdado"):
             self._anunciar(site, {**base, "tipo": "fechou", "grupo": "queda", "inicio": inicio, "fim": inc["fim"], "parado": parado}, ts)
         return fecha
@@ -668,9 +683,9 @@ class Vigia:
     def _dar_sinal(self, agora: float) -> None:
         """Avisa um serviço de fora que o vigia está vivo. Se este computador morrer, é ele quem percebe."""
         endereco = self.config.sinal_de_vida
-        if not endereco or agora - self._ultimo_sinal < SINAL or self.sem_internet_desde:
+        ligados = any(s.ligado for s in self.config.sites)      # sem nenhuma, não há visita que descubra a volta da internet
+        if not endereco or agora - self._ultimo_sinal < SINAL or self.sem_internet_desde and ligados:
             return
-        ligados = any(s.ligado for s in self.config.sites)
         if ligados and (self.ultima_leitura is None or agora - self.ultima_leitura > self.config.conferir_a_cada_minutos * 120 + 60):
             return      # rodando sem visitar nada não é estar vivo
         self._ultimo_sinal = agora
@@ -759,6 +774,7 @@ class Vigia:
                                                   f"FROM incidentes WHERE {destes} ORDER BY inicio DESC LIMIT 60", tuple(nomes))]
             for i in incidentes:
                 i["nome"] = nomes[i["site"]]
+                i["parado"] = i["fim"] - i["inicio"] - _olhado(i["inicio"], i["fim"], pausas) if i["fim"] else 0
             enviados = [dict(zip(("id", "canal", "titulo", "texto", "criado", "enviado", "erro", "desistiu", "tentativas"), x))
                         for x in self.banco.ler("SELECT id, canal, titulo, texto, criado, enviado, erro, desistiu, tentativas FROM fila ORDER BY ordem DESC LIMIT 30")]
             return {
@@ -841,7 +857,9 @@ class Vigia:
     def _pausas(self, inicio: float, agora: float) -> list[tuple[float, float]]:
         """Trechos em que ninguém olhou as páginas, em ordem e sem contar duas vezes o que se sobrepõe."""
         saida: list[tuple[float, float]] = []
-        for a, b in self.banco.ler("SELECT inicio, fim FROM pausas WHERE fim > ? ORDER BY inicio", (inicio,)):
+        sem_internet = self.sem_internet_desde
+        for a, b in [*self.banco.ler("SELECT inicio, fim FROM pausas WHERE fim > ? ORDER BY inicio", (inicio,)),
+                     *([(sem_internet, agora)] if sem_internet else [])]:
             a, b = max(a, inicio, saida[-1][1] if saida else 0), min(b, agora)
             if b > a:
                 saida.append((a, b))
