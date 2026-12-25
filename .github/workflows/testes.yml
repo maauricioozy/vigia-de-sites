@@ -20,7 +20,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        sistema: [windows-latest, ubuntu-latest, macos-latest]
+        # O Mac com Intel pega máquina na hora e é mais lento, o que aperta os testes de tempo. No macos-latest, a fila já levou uma hora
+        sistema: [windows-latest, ubuntu-latest, macos-26-intel]
         python: ['3.11', '3.15']
         include:
           - { sistema: windows-latest, python: '3.12' }
