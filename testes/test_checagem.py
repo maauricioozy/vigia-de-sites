@@ -209,7 +209,7 @@ class Defesa(ComServidor):
     def test_pagina_hostil_nao_segura_o_vigia(self):
         for corpo in ("<" * 200_000, "<meta " * 30_000, "<!--x>" * 30_000, "<![endif]-->" * 30_000, "<a b=\"" * 30_000, "<script>" * 30_000,
                       "a: fatal error: " * 20_000, "<title>" + " |" * 50_000, "404 " * 50_000, "<h1>" + "erro " * 40_000 + "</h1>",
-                      "<div>" * 100_000, "\ufdfa" * 600_000, "\ufdfa\u0301" * 360_000,
+                      "<div>" * 100_000, "\ufdfa" * 600_000, "\ufdfa\u0301" * 360_000, "\u321d" * 600_000,
                       ("texto", "<!--x-->" * 60_000), ("texto", "<!--" * 100_000), ("texto", "<?xml " * 60_000)):
             with self.subTest(corpo=corpo[:30]):
                 self.servidor.rotas["/lp"] = (200, corpo[1], {"Content-Type": "text/plain"}) if isinstance(corpo, tuple) else corpo

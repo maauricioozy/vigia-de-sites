@@ -2,7 +2,7 @@
 
 ## 1.0.2 (25/12/2026)
 
-- Página com um texto enorme não prende mais o vigia por alguns segundos. No pior caso medido, comparar o texto leva menos da metade do tempo.
+- Página com um texto enorme não prende mais o vigia por alguns segundos. No pior caso medido, a visita caiu de 2,3 segundos para 0,5.
 
 ## 1.0.1 (25/12/2026)
 

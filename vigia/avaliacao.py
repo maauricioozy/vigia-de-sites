@@ -43,9 +43,11 @@ class Leitura:
 
 def simples(texto: str) -> str:
     """Sem acento, sem maiúscula e com espaço único, para comparar textos."""
-    # em pedaços: num texto enorme, o normalize do Python demora minutos com letra que vira várias (U+FDFA)
+    # estas duas viram 18 e 8 letras: uma página feita só delas crescia seis vezes e segurava o vigia. Aqui, cada uma vale por uma
+    texto = texto.replace("\ufdfa", "\ufdd0").replace("\ufdfb", "\ufdd1")
+    # em pedaços: num texto enorme, o normalize do Python demora minutos com letra que vira várias
     aberto = "".join(unicodedata.normalize("NFKD", texto[i:i + 4096]) for i in range(0, len(texto), 4096))
-    # uma pergunta por letra diferente: a mesma página rende dez milhões de letras, e perguntar por todas levava segundos
+    # uma pergunta por letra diferente, e não por letra do texto, que pode ter milhões
     acentos = "".join(c for c in set(aberto) if unicodedata.combining(c))
     sem = re.sub(f"[{acentos}]+", "", aberto) if acentos else aberto
     return " ".join(sem.replace("’", "'").replace("…", "...").split()).lower()

@@ -272,6 +272,11 @@ class CompararTextos(unittest.TestCase):
         self.assertEqual(avaliacao.simples(f"\u00a0 A{acentos}ção\x1c\u2028À\t VISTA… já ’ok’ \ufb01m\n"), "acao a vista... ja 'ok' fim")
         self.assertEqual(avaliacao.simples(""), "")
 
+    def test_letra_que_vira_dezoito_vale_por_uma_e_a_pagina_nao_cresce(self):
+        self.assertEqual(len(avaliacao.simples("\ufdfa\ufdfb" * 500)), 1000)
+        self.assertNotEqual(avaliacao.simples("\ufdfa"), avaliacao.simples("\ufdfb"))
+        self.assertIn(avaliacao.simples("Muhammad \ufdfa"), avaliacao.simples("<p>  muhammad\n\ufdfa</p>"))
+
 
 class RespostaDoServidor(unittest.TestCase):
     def test_erro_do_servidor_e_queda_e_todo_codigo_tem_frase(self):
