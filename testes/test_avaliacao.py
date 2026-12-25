@@ -94,6 +94,19 @@ class BoaQuePareceQuebrada(unittest.TestCase):
         self.assertEqual(tipo("application/json", ref={"tamanhos": [0, 0, 0]}).estado, "ok", "endereço de sistema vigiado de propósito")
         self.assertEqual(tipo("application/json", ref=avaliacao.aceitar(CONHECIDA, "virou-codigo")).estado, "ok")
 
+    def test_hospedagem_que_entrega_o_arquivo_em_vez_da_pagina(self):
+        """O servidor deixa de rodar o PHP, responde 200 e manda o arquivo: quem clica no anúncio só vê um download."""
+        def tipo(t, ref=CONHECIDA):
+            return ler("", ref=ref, e_html=False, cabecalhos={"Content-Type": t})
+        for t in ("application/octet-stream", "application/x-httpd-php", "application/x-httpd-php82", "text/x-php", "application/zip"):
+            with self.subTest(tipo=t):
+                self.assertEqual(tipo(t).causa, "virou-arquivo")
+                self.assertEqual(tipo(t, ref={"tamanhos": [0, 0, 0]}).estado, "ok", "arquivo vigiado de propósito")
+                self.assertEqual(tipo(t, ref=avaliacao.aceitar(CONHECIDA, "virou-arquivo")).estado, "ok")
+        for t in ("application/pdf", "Application/PDF; charset=binary", "image/jpeg", "video/mp4", "audio/mpeg"):
+            with self.subTest(tipo=t):
+                self.assertEqual(tipo(t).estado, "ok", "o navegador mostra na tela")
+
     def test_arquivo_que_nao_e_pagina_basta_abrir(self):
         self.assertEqual(ler("", e_html=False).estado, "ok")
         self.assertEqual(ler("", ilegivel=True).estado, "ok")

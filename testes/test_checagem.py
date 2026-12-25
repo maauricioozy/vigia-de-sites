@@ -62,6 +62,14 @@ class SoParaQuemVemDoAnuncio(ComServidor):
 
 
 class Caminho(ComServidor):
+    def test_hospedagem_que_entrega_o_arquivo_em_vez_da_pagina(self):
+        ref = {}
+        for _ in range(3):
+            ref = avaliacao.aprender(ref, checagem.checar(SITE, ref))
+        self.servidor.rotas["/lp"] = (200, "<?php require 'pagina.php';", {"Content-Type": "application/x-httpd-php"})
+        l = checagem.checar(SITE, ref)
+        self.assertEqual((l.estado, l.causa), ("quebrada", "virou-arquivo"))
+
     def test_segue_redirecionamento_e_guarda_o_destino_final(self):
         self.servidor.rotas.update({"/lp": (301, "", {"Location": "/nova#topo"}), "/nova": BOA})
         l = checagem.checar(SITE)

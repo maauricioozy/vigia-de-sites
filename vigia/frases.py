@@ -47,6 +47,8 @@ CAUSAS: dict[str, tuple[str, str]] = {
     "cortada": ("A página está vindo pela metade.", "O servidor para no meio da montagem. " + CHAME),
     "encolheu": ("O conteúdo da página sumiu quase todo.", "Abra a página e veja o que aparece no lugar."),
     "virou-codigo": ("No lugar da página, o visitante vê um arquivo de código.", CHAME),
+    "virou-arquivo": ("No lugar da página, o site manda um arquivo para baixar.",
+                      "Costuma ser a versão do PHP trocada na hospedagem. Chame o suporte dela."),
     "banco-de-dados": ("O site não consegue falar com o banco de dados.", "Chame o suporte da hospedagem."),
     "wordpress": ("O WordPress mostra uma tela de erro crítico.", "Costuma ser um plugin ou um tema atualizado há pouco. " + CHAME),
     "php": ("A página mostra uma mensagem de erro do PHP no lugar do conteúdo.", CHAME),

@@ -4,6 +4,7 @@
 
 - Página que caía e voltava e depois cai de vez ganha um aviso próprio, depois de 1 hora sem abrir nenhuma vez. Antes, a última mensagem continuava dizendo que ela ora abria, ora falhava.
 - Página que passa a mostrar um arquivo de código (JSON, JavaScript ou CSS) no lugar do conteúdo conta como quebrada.
+- Página que passa a mandar um arquivo para baixar também. É o que acontece quando a hospedagem para de rodar o PHP do site.
 
 ## 1.0.0 (23/12/2026)
 
