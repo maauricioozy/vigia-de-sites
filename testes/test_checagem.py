@@ -105,6 +105,38 @@ class Caminho(ComServidor):
         self.servidor.rotas["/lp"] = (302, BOA, {"Location": "whatsapp://send?phone=0"})
         self.assertNotEqual(checagem.visitar(SITE.endereco).falha, "resposta-invalida")
 
+    def test_pagina_que_vira_codigo_na_tela(self):
+        def cru(tipo, corpo):
+            """Sem passar pelo apoio, que sempre põe um Content-Type."""
+            def responder(p):
+                p.canal.send_response(200)
+                for k, v in (("Content-Type", tipo), ("Connection", "close")):
+                    if v is not None:
+                        p.canal.send_header(k, v)
+                p.canal.end_headers()
+                p.canal.wfile.write(corpo.encode("utf-8"))
+                p.canal.close_connection = True
+            return responder
+        php = "<?php\nrequire __DIR__ . '/wp-blog-header.php';\n"
+        for tipo in ("text/plain", None):
+            with self.subTest(tipo=tipo):
+                self.servidor.rotas["/lp"] = cru(tipo, php)
+                self.assertEqual(checagem.checar(SITE).causa, "virou-codigo")
+        for tipo in ("charset=utf-8", "*/*", None):
+            with self.subTest(pagina_boa_com_tipo=tipo):
+                self.servidor.rotas["/lp"] = cru(tipo, BOA)
+                self.assertEqual(checagem.checar(SITE).estado, "ok")
+        # mostrada como texto, a página não pula sozinha para outra
+        self.servidor.rotas["/lp"] = cru("text/plain", BOA.replace("<title>", "<meta http-equiv='refresh' content='0; url=/ok'><title>"))
+        l = checagem.checar(SITE)
+        self.assertEqual((l.causa, l.caminho), ("virou-codigo", "/lp"))
+
+    def test_texto_obrigatorio_em_endereco_de_sistema(self):
+        site = config.replace(SITE, precisa_ter="funcionando")
+        for corpo, estado in (('{"loja": "funcionando"}', "ok"), ('{"loja": "parada"}', "quebrada")):
+            self.servidor.rotas["/lp"] = (200, corpo, {"Content-Type": "application/json"})
+            self.assertEqual(checagem.checar(site).estado, estado)
+
     def test_site_publico_que_manda_para_a_rede_de_casa_nao_e_seguido(self):
         self.servidor.rotas["/lp"] = (302, "", {"Location": f"http://127.0.0.1:{self.servidor.server_port}/roteador"})
         with mock.patch.object(rede, "publico", side_effect=lambda ip, vez=iter([True]): next(vez, False)):

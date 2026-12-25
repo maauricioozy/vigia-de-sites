@@ -51,7 +51,7 @@ def titulo_do_evento(e: dict) -> str:
     if e["tipo"] in ("parado", "sistema", "teste"):
         return e["titulo"]
     if e["instavel"] and e["grupo"] == "queda":
-        return f"🔴 Cai e volta: {e['nome']}"
+        return f"🔴 {'Ainda cai e volta' if e['tipo'] == 'lembrete' else 'Cai e volta'}: {e['nome']}"
     return f"{(AINDA if e['tipo'] == 'lembrete' else ROTULO).get(e['estado'], ROTULO[e['estado']])}: {e['nome']}"
 
 
@@ -72,12 +72,14 @@ def _linhas(e: dict, agora: float) -> list[str]:
         return saida + [e["endereco"]]
     saida = [e["frase"]]
     desde = f"Desde {frases.quando(e['inicio'], agora)}"
-    if e["tipo"] == "lembrete":
+    calado = not e.get("lembrar")       # quem ligou os lembretes recebe outros avisos antes disso
+    if e["instavel"]:
+        saida.append(f"Problema desde {frases.quando(e['inicio'], agora)}. A página ora abre, ora falha." +
+                     " Só aviso de novo se ela cair de vez ou quando passar 30 minutos sem falhar." * calado)
+    elif e["tipo"] == "lembrete":
         saida.append(f"{desde}, há {frases.duracao(agora - e['inicio'])}.")
-    elif e["instavel"]:
-        saida.append(f"{desde}, a página ora abre, ora falha. Só aviso de novo se ela cair de vez ou quando passar 30 minutos sem falhar.")
     elif e.get("de_vez"):
-        saida.append(f"{desde}, a página não abriu nenhuma vez. Antes disso ela caía e voltava. Só aviso de novo quando ela passar 30 minutos sem falhar.")
+        saida.append(f"{desde}, todas as visitas falharam. Antes disso ela caía e voltava." + " Só aviso de novo quando ela passar 30 minutos sem falhar." * calado)
     else:
         saida.append(f"{desde}. Conferi {frases.vezes(e['vezes'])} antes de avisar.")
     if e.get("so_para"):
@@ -242,7 +244,8 @@ def _whatsapp(c: Canal, titulo: str, texto: str, eventos: list[dict]) -> None:
 
 
 def _webhook(c: Canal, titulo: str, texto: str, eventos: list[dict]) -> None:
-    campos = ("tipo", "nome", "endereco", "estado", "causa", "frase", "dica", "inicio", "fim", "instavel", "so_para", "anuncio", "verba")
+    campos = ("tipo", "nome", "endereco", "estado", "causa", "frase", "dica", "inicio", "fim", "instavel", "de_vez", "so_para",
+              "anuncio", "verba")
     status, dados, _, r = _json(c.valor("endereco"), {"app": "vigia-de-sites", "titulo": titulo, "texto": texto,
                                                       "eventos": [{k: e[k] for k in campos if k in e} for e in eventos]})
     _conferir(status, dados, r, "endereço")

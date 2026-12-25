@@ -29,6 +29,8 @@ class Visita:
     cortado: bool = False
     enorme: bool = False
     ilegivel: bool = False
+    aplicativo: bool = False    # mandou abrir o WhatsApp, o telefone ou outro aplicativo
+    texto: str | None = None    # JSON e parecidos: serve só para procurar o texto que a pessoa pediu
     ip: str = ""
     certificado: rede.Certificado | None = None
     cabecalhos: object = None
@@ -123,17 +125,24 @@ def visitar(endereco: str, aparelho: str = "celular", anuncio: str = "google", l
             cookies.guardar(host, r.cookies)
             v.final, v.status, v.cabecalhos, v.ip = atual, r.status, r.cabecalhos, r.ip
             proximo = r.cabecalho("Location") if r.status in (301, 302, 303, 307, 308) else ""
+            v.html = ""
             if not proximo:
                 tipo = r.cabecalho("Content-Type")
-                v.e_html = not tipo or "html" in tipo.lower() or "xml" in tipo.lower() or tipo.lower().startswith("text/plain")
+                v.e_html = avaliacao.le_conteudo(tipo)
                 v.cortado, v.enorme, v.ilegivel = r.cortado, r.enorme, r.ilegivel
                 v.html = _texto(r.corpo, tipo) if v.e_html else ""
-                proximo = _salto_na_pagina(v.html) if r.status < 400 and v.html else ""
+                codigo = not v.e_html and not r.ilegivel and avaliacao.TIPO_DE_CODIGO.match(tipo.strip().lower())
+                v.texto = _texto(r.corpo, tipo) if codigo else None
+                # só página montada pelo navegador pula sozinha: no código mostrado como texto, o <meta refresh> não vale
+                proximo = _salto_na_pagina(v.html) if r.status < 400 and v.html and avaliacao.como_abre(v) == "pagina" else ""
                 if not proximo or "/.well-known/sgcaptcha" in proximo:
                     break
             novo = urljoin(atual, _arrumar(proximo)).split("#")[0]
-            if urlsplit(novo).scheme not in ("http", "https"):
-                break  # whatsapp://, tel: e parecidos abrem um aplicativo: a página cumpriu o papel dela
+            esquema = urlsplit(novo).scheme
+            if esquema not in ("http", "https"):
+                # whatsapp://, tel: e parecidos abrem um aplicativo: a página cumpriu o papel dela
+                v.aplicativo = esquema not in ("", "javascript", "data", "about", "file", "blob")
+                break
             atual = novo
         else:
             raise rede.Falha("redirecionamentos")

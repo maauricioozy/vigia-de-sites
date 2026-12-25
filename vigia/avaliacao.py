@@ -34,6 +34,7 @@ class Leitura:
     sinais: tuple[str, ...] = ()
     scripts: tuple[str, ...] = field(default=(), repr=False)
     certificado: object = None
+    arquivo: bool = False       # o navegador não montou uma página: baixou, mostrou código, imagem ou PDF
 
     @property
     def grupo(self) -> str:
@@ -306,6 +307,45 @@ def _mudou(v, l: Leitura, site, ref: dict) -> str:
     return ""
 
 
+# ------------------------------------------------------------------ o que o navegador faz com a resposta
+
+UM_DIA = 288                    # visitas de cinco em cinco minutos
+# sem um "tipo/subtipo" que diga algo, o navegador decide pelo começo do conteúdo
+TIPO_QUE_DIZ_ALGO = re.compile(r"(?!(?:unknown|application)/unknown\b)[\w.+-]+/[\w.+-]+")
+TIPO_DE_PAGINA = re.compile(r"[^;]*(?:html|[/+]xml\b)")
+TIPO_DE_MIDIA = re.compile(r"(?:image|video|audio)/|application/pdf")
+TIPO_DE_CODIGO = re.compile(r"text/plain|[^;]*(?:json|javascript|css)")
+COMECO_DE_PAGINA = re.compile(r"<(?:[a-z!]|\?xml)", re.I)
+CODIGO_DE_PAGINA = re.compile(r"<(?:\?php|!doctype\s+html|html|head|body)\b", re.I)
+
+
+def le_conteudo(tipo: str) -> bool:
+    """Página, texto puro e resposta sem tipo: o que vem dentro diz se está boa. PDF, imagem e JSON bastam abrir."""
+    tipo = tipo.strip().lower()
+    if TIPO_DE_MIDIA.match(tipo):
+        return False
+    return not TIPO_QUE_DIZ_ALGO.match(tipo) or bool(TIPO_DE_PAGINA.match(tipo)) or tipo.startswith("text/plain")
+
+
+def _comeco(v) -> str:
+    return v.html.lstrip("\ufeff \t\r\n")[:100]
+
+
+def como_abre(v) -> str:
+    """O que o navegador faz com a resposta: monta a "pagina", mostra o "codigo", baixa o "arquivo" ou exibe a "midia"."""
+    tipo = v.cabecalho("Content-Type").strip().lower()
+    if v.cabecalho("Content-Disposition").strip().lower().startswith("attachment"):
+        return "arquivo"
+    if TIPO_DE_MIDIA.match(tipo):
+        return "midia"
+    if not TIPO_QUE_DIZ_ALGO.match(tipo):
+        comeco = _comeco(v)
+        return "arquivo" if not v.e_html else "pagina" if v.ilegivel or not comeco or COMECO_DE_PAGINA.match(comeco) else "codigo"
+    if TIPO_DE_PAGINA.match(tipo):
+        return "pagina"
+    return "codigo" if TIPO_DE_CODIGO.match(tipo) else "arquivo"
+
+
 def avaliar(v, site, ref: dict | None = None, lenta_a_partir_de: float = 8, limite: float = 20) -> Leitura:
     """`v` é a visita; `ref` é o que o vigia aprendeu das leituras boas; `ref["aceitas"]`, o que a pessoa disse ser normal."""
     ref = ref or {}
@@ -328,6 +368,9 @@ def avaliar(v, site, ref: dict | None = None, lenta_a_partir_de: float = 8, limi
     l.titulo, l.tamanho, l.fecha = pag.titulo.strip()[:120], len(pag.texto), pag.fecha
     l.sinais = tuple(n for n, r in SINAIS.items() if r.search(v.html)) + (("formulario",) if pag.formulario else ())
 
+    if v.aplicativo and not pag.texto:
+        l.arquivo = True
+        return l                # mandou abrir o WhatsApp ou o telefone: não há página para conferir
     if _robo(v, pag, titulo):
         return l if "robo" in aceitas else problema("bloqueada", "robo")
     if v.status in (403, 406, 429):
@@ -335,12 +378,19 @@ def avaliar(v, site, ref: dict | None = None, lenta_a_partir_de: float = 8, limi
         return l if causa in aceitas else problema("bloqueada", causa)
     if not 200 <= v.status < 300:
         return problema("fora", f"http-{v.status}")
-    if not v.e_html or v.ilegivel:
-        # PDF, imagem e endereço de sistema vigiado de propósito bastam abrir. Já a página conhecida que virou código na tela,
-        # ou arquivo para baixar porque a hospedagem parou de rodar o PHP, quebrou
-        tipo = v.cabecalho("Content-Type").lower()
-        if not v.e_html and ref.get("fechava", 0) >= 3 and not re.match(r"\s*(?:image/|video/|audio/|application/pdf)", tipo):
-            return problema("quebrada", "virou-codigo" if re.search(r"json|javascript|css", tipo) else "virou-arquivo")
+    como = como_abre(v)
+    l.arquivo = como != "pagina"
+    causa = {"codigo": "virou-codigo", "arquivo": "virou-arquivo"}.get(como, "")
+    if causa and causa not in aceitas:
+        # O código do próprio site à mostra é defeito desde a primeira visita. O resto, só em endereço que costuma abrir como
+        # página: JSON, planilha e texto puro vigiados de propósito bastam abrir
+        cru = "php" in v.cabecalho("Content-Type").lower() or como == "codigo" and bool(CODIGO_DE_PAGINA.match(_comeco(v)))
+        if cru or ref.get("paginas", ref.get("fechava", 0)) >= 3 and not ref.get("arquivo"):
+            return problema("quebrada", causa)
+    if not v.e_html or v.ilegivel or como == "midia" or causa in aceitas:
+        conteudo = None if v.ilegivel else v.html if v.e_html else v.texto
+        if site.precisa_ter and conteudo is not None and simples(site.precisa_ter) not in simples(conteudo):
+            return problema("quebrada", "texto-sumiu", texto=site.precisa_ter)
         return l
 
     causa = _quebrada(v, pag, titulo)
@@ -376,6 +426,9 @@ def aprender(ref: dict, l: Leitura) -> dict:
     novo["host"], novo["caminho"] = l.host, l.caminho
     novo["tamanhos"] = ([*ref.get("tamanhos", []), l.tamanho])[-7:]
     novo["fechava"] = min(9, ref.get("fechava", 0) + 1) if l.fecha else 0
+    # endereço de sistema que mostra uma página por um tempo não vira página: só depois de um dia inteiro assim
+    novo["paginas"] = 0 if l.arquivo else min(9, ref.get("paginas", ref.get("fechava", 0)) + 1)
+    novo["arquivo"] = UM_DIA if l.arquivo else max(0, ref.get("arquivo", 0) - 1)
     antes = ref.get("sinais") or {}
     novo["sinais"] = {s: min(9, antes.get(s, 0) + 1) for s in l.sinais}
     return novo
@@ -385,10 +438,10 @@ def aceitar(ref: dict, causa: str, l: Leitura | None = None) -> dict:
     """A pessoa disse que é assim mesmo: o que mudou passa a ser o normal."""
     novo = dict(ref)
     if causa in ("outro-site", "foi-para-a-inicial", "encolheu", "cortada", "virou-codigo", "virou-arquivo"):
-        for k in ("host", "caminho", "tamanhos", "fechava"):
+        for k in ("host", "caminho", "tamanhos", "fechava", "paginas"):
             novo.pop(k, None)
-    elif causa.startswith("sinal-"):
+    if causa.startswith("sinal-"):
         novo["sinais"] = {k: v for k, v in (ref.get("sinais") or {}).items() if k != causa[6:]}
-    else:
+    elif causa not in ("outro-site", "foi-para-a-inicial", "encolheu", "cortada"):
         novo["aceitas"] = sorted({*ref.get("aceitas", ()), causa})
     return novo

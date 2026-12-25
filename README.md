@@ -223,7 +223,7 @@ Estes são os tempos de fábrica. Os marcados com * mudam em **Ajustes**.
 | Página fora do ar ou quebrada | Depois de 5 minutos* seguidos de problema e pelo menos 3 visitas |
 | A página voltou | Depois de 2 visitas boas seguidas |
 | Cai e volta o tempo todo | Um aviso só, e outro quando ela passar 30 minutos sem falhar |
-| Caía e voltava, e agora caiu de vez | Mais um aviso, depois de 1 hora sem abrir nenhuma vez |
+| Caía e voltava, e agora caiu de vez | Mais um aviso, depois de 1 hora em que todas as visitas falharam |
 | O site barrou o vigia por achar que é um robô | Depois de 30 minutos, como **Não consigo conferir**. Nunca como queda |
 | Demora mais de 8 segundos* | Depois de 3 visitas lentas seguidas, no máximo uma vez por dia |
 | Sumiu o WhatsApp, o formulário, a tag ou o pixel | Depois de 30 minutos |
@@ -323,7 +323,7 @@ config.exemplo.toml   todas as opções, comentadas
 
 | Comando | O que faz |
 |---|---|
-| `python -m unittest` | Roda os testes. São cerca de 200, em perto de um minuto |
+| `python -m unittest` | Roda os testes. São cerca de 240, em um ou dois minutos |
 | `python -m vigia --demo` | Abre a demonstração |
 | `python -m vigia --conferir https://example.com` | Visita a página uma vez e mostra o resultado no terminal |
 | `python -m vigia --pasta dados` | Usa outra pasta de dados, para testar sem tocar na sua |
@@ -331,7 +331,7 @@ config.exemplo.toml   todas as opções, comentadas
 
 No Mac e no Linux, o comando é `python3`.
 
-O `--conferir` sai com 0 quando a página está no ar, 1 quando caiu ou quebrou e 2 quando abriu com ressalva, o que serve para usar em outra automação. O canal webhook manda um JSON com o título, o texto e os dados de cada acontecimento.
+O `--conferir` sai com 0 quando a página está no ar, 1 quando caiu ou quebrou e 2 quando abriu com ressalva, o que serve para usar em outra automação. O canal webhook manda um JSON com o título, o texto e os dados de cada acontecimento. Quando uma página que caía e voltava cai de vez, chega um segundo `abriu`, com `de_vez` igual a `true`. O `fechou` continua sendo um só.
 
 Quer melhorar alguma coisa? Comece pelo [CONTRIBUTING.md](.github/CONTRIBUTING.md). Achou uma falha de segurança? Veja o [SECURITY.md](.github/SECURITY.md).
 

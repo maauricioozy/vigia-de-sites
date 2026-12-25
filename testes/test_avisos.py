@@ -28,6 +28,23 @@ class Texto(unittest.TestCase):
         self.assertIn("(1h)", texto)
         self.assertIn("R$ 10,00", texto)
 
+    def test_cai_e_volta_e_caiu_de_vez_dizem_coisas_diferentes(self):
+        desde = frases.quando(CAIU["inicio"], AGORA)
+        for evento, titulo, frase, promessa in (
+                ({**CAIU, "instavel": True}, "🔴 Cai e volta", f"Problema desde {desde}. A página ora abre, ora falha.",
+                 "Só aviso de novo se ela cair de vez ou quando passar 30 minutos sem falhar."),
+                ({**CAIU, "de_vez": True}, "🔴 Fora do ar", f"Desde {desde}, todas as visitas falharam. Antes disso ela caía e voltava.",
+                 "Só aviso de novo quando ela passar 30 minutos sem falhar.")):
+            t, texto = avisos.montar([evento], AGORA)
+            self.assertTrue(t.startswith(titulo), t)
+            self.assertIn(f"{frase} {promessa}", texto)
+            _, texto = avisos.montar([{**evento, "lembrar": True}], AGORA)
+            self.assertIn(frase, texto)
+            self.assertNotIn("Só aviso de novo", texto, "quem ligou os lembretes recebe outros avisos antes disso")
+        t, texto = avisos.montar([{**CAIU, "tipo": "lembrete", "instavel": True, "lembrar": True}], AGORA)
+        self.assertTrue(t.startswith("🔴 Ainda cai e volta"), t)
+        self.assertIn("ora abre, ora falha", texto)
+
     def test_queda_de_outro_dia_traz_o_dia(self):
         _, texto = avisos.montar([{**VOLTOU, "inicio": AGORA - 3 * 86400}], AGORA)
         self.assertRegex(texto, r"de \d\d/\d\d às \d\d:\d\d a")
@@ -106,6 +123,9 @@ class Canais(unittest.TestCase):
     def test_webhook_manda_os_campos_separados(self):
         d = self.enviar("webhook").json
         self.assertEqual((d["app"], d["eventos"][0]["causa"], d["eventos"][0]["verba"]), ("vigia-de-sites", "http-500", 240.0))
+        e = self.enviar("webhook", eventos=[{**CAIU, "de_vez": True, "lembrar": True}]).json["eventos"][0]
+        self.assertTrue(e["de_vez"])
+        self.assertNotIn("lembrar", e)
 
     def test_ajuste_errado_e_definitivo_e_servico_fora_nao(self):
         for tipo in ("telegram", "discord", "slack", "ntfy", "whatsapp", "webhook"):

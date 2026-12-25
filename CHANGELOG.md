@@ -1,10 +1,14 @@
 # Histórico de mudanças
 
-## 1.0.1 (24/12/2026)
+## 1.0.1 (25/12/2026)
 
-- Página que caía e voltava e depois cai de vez ganha um aviso próprio, depois de 1 hora sem abrir nenhuma vez. Antes, a última mensagem continuava dizendo que ela ora abria, ora falhava.
-- Página que passa a mostrar um arquivo de código (JSON, JavaScript ou CSS) no lugar do conteúdo conta como quebrada.
+- Página que caía e voltava e depois cai de vez ganha um aviso próprio, depois de 1 hora em que todas as visitas falharam. Antes, a última mensagem continuava dizendo que ela ora abria, ora falhava. No webhook, esse aviso chega com `de_vez`.
+- Página que passa a mostrar código no lugar do conteúdo conta como quebrada: JSON, JavaScript, CSS ou o próprio código do site.
 - Página que passa a mandar um arquivo para baixar também. É o que acontece quando a hospedagem para de rodar o PHP do site.
+- Página que cai, volta lenta e cai de novo continua em um aviso só, e o aviso da volta não se perde mais.
+- O tempo com o computador dormindo, desligado ou sem internet deixou de contar como página fora, nos avisos e nos números do painel.
+- Página que manda direto para o WhatsApp ou para o telefone conta como no ar. Antes, aparecia como "erro 302".
+- O botão Testar agora e o painel passaram a dar a mesma resposta.
 
 ## 1.0.0 (23/12/2026)
 

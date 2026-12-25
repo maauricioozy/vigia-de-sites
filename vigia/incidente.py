@@ -33,8 +33,11 @@ def esquecer_suspeitas(e: dict) -> dict:
     """Depois de um tempo sem visitar (computador desligado, sem internet), não dá para dizer "seguidas"."""
     e = copy.deepcopy(e)
     e["suspeitas"], e["hora"] = {}, []
-    if e["incidente"]:
-        e["incidente"].update(boas=0, primeira_boa=None, sem_abrir=None)
+    aberto = e["incidente"]
+    if aberto:
+        aberto.update(boas=0, primeira_boa=None)
+        if not aberto.get("de_vez"):    # quem já foi avisado de que ela caiu de vez continua vendo a mesma hora
+            aberto["sem_abrir"] = None
     return e
 
 
@@ -51,6 +54,8 @@ def avancar(e: dict, grupo: str, causa: str, ts: float, regras: Regras) -> tuple
         s.update(causa=causa, vezes=s["vezes"] + 1, ultima=ts)
 
     aberto = e["incidente"]
+    # site barrado não prova que voltou; por isso o bloqueio não conta como leitura boa durante uma queda
+    melhorou = bool(aberto) and PESO[grupo] < PESO[aberto["grupo"]] and not (grupo == "bloqueio" and aberto["grupo"] == "queda")
     if aberto:
         if grupo == aberto["grupo"]:
             aberto.update(boas=0, primeira_boa=None, causa_agora=causa, vezes=aberto["vezes"] + 1)
@@ -58,14 +63,15 @@ def avancar(e: dict, grupo: str, causa: str, ts: float, regras: Regras) -> tuple
                 # quem foi avisado de que ela cai e volta precisa saber quando ela cai de vez: a decisão sobre o anúncio muda.
                 # O prazo é a mesma janela que diz se uma página cai e volta, e a notícia sai uma vez só por incidente.
                 aberto["sem_abrir"] = aberto.get("sem_abrir") or ts
-                if "de_vez" not in aberto and ts - aberto["sem_abrir"] >= regras.janela:
-                    aberto.update(de_vez=True, avisado=ts)
-                    eventos.append(("caiu_de_vez", dict(aberto)))
+                if not aberto.get("de_vez") and ts - aberto["sem_abrir"] >= regras.janela:
+                    novidade, aberto["de_vez"] = "de_vez" not in aberto, True
+                    if novidade:
+                        aberto["avisado"] = ts
+                        eventos.append(("caiu_de_vez", dict(aberto)))
             if regras.lembrar and ts - aberto["avisado"] >= regras.lembrar:
                 aberto["avisado"] = ts
                 eventos.append(("lembrete", dict(aberto)))
-        elif PESO[grupo] < PESO[aberto["grupo"]] and not (grupo == "bloqueio" and aberto["grupo"] == "queda"):
-            # site barrado não prova que voltou; por isso o bloqueio não conta como leitura boa durante uma queda
+        elif melhorou:
             aberto["boas"] += 1
             aberto["primeira_boa"] = aberto["primeira_boa"] or ts
             aberto["sem_abrir"] = None
@@ -81,8 +87,8 @@ def avancar(e: dict, grupo: str, causa: str, ts: float, regras: Regras) -> tuple
             e["suspeitas"].pop(aberto["grupo"], None)
 
     s = e["suspeitas"].get(grupo)
-    if not s or (e["incidente"] and e["incidente"]["grupo"] == grupo):
-        return e, eventos
+    if not s or e["incidente"] and (e["incidente"]["grupo"] == grupo or melhorou):
+        return e, eventos       # voltar lenta conta como leitura boa, não como notícia nova
     falta = {"queda": regras.confirmar, "lentidao": 0}.get(grupo, regras.espera_menor)
     seguida = s["vezes"] >= (regras.visitas if ruim else regras.vezes) and ts - s["inicio"] >= falta
     inicio, vezes, instavel = s["inicio"], s["vezes"], False

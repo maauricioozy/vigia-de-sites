@@ -101,11 +101,95 @@ class BoaQuePareceQuebrada(unittest.TestCase):
         for t in ("application/octet-stream", "application/x-httpd-php", "application/x-httpd-php82", "text/x-php", "application/zip"):
             with self.subTest(tipo=t):
                 self.assertEqual(tipo(t).causa, "virou-arquivo")
-                self.assertEqual(tipo(t, ref={"tamanhos": [0, 0, 0]}).estado, "ok", "arquivo vigiado de propósito")
+                # quem vigia um .zip de propósito quer só saber se ele abre; o PHP do site nunca é para baixar
+                self.assertEqual(tipo(t, ref={"tamanhos": [0, 0, 0]}).estado, "quebrada" if "php" in t else "ok")
                 self.assertEqual(tipo(t, ref=avaliacao.aceitar(CONHECIDA, "virou-arquivo")).estado, "ok")
         for t in ("application/pdf", "Application/PDF; charset=binary", "image/jpeg", "video/mp4", "audio/mpeg"):
             with self.subTest(tipo=t):
                 self.assertEqual(tipo(t).estado, "ok", "o navegador mostra na tela")
+
+    def test_codigo_do_site_a_mostra_e_defeito_desde_a_primeira_visita(self):
+        """A hospedagem parou de rodar o PHP e entrega o arquivo como texto: responde 200, tem bastante texto, e ninguém compra ali."""
+        php = "<?php\nnamespace Kiwi;\ndefine('WP_USE_THEMES', true);\nrequire __DIR__ . '/wp-blog-header.php';\n"
+        misturado = "<?php require 'topo.php'; ?>\n" + BOA
+        for tipo in ("text/plain", "Text/Plain", "text/plain; charset=utf-8", " text/plain"):
+            for pagina in (php, misturado, BOA, "\ufeff\r\n" + BOA):
+                for ref in ({}, CONHECIDA):
+                    with self.subTest(tipo=tipo, pagina=pagina[:20], conhecida=bool(ref)):
+                        l = ler(pagina, ref=ref, cabecalhos={"Content-Type": tipo})
+                        self.assertEqual((l.estado, l.causa), ("quebrada", "virou-codigo"))
+                        self.assertEqual(ler(pagina, ref=avaliacao.aceitar(ref, "virou-codigo"), cabecalhos={"Content-Type": tipo}).estado, "ok")
+        for tipo in (None, "", "charset=utf-8", "*/*", "text", "unknown/unknown"):
+            with self.subTest(sem_tipo=tipo):
+                cabecalhos = {} if tipo is None else {"Content-Type": tipo}
+                self.assertEqual(ler(php, cabecalhos=cabecalhos).causa, "virou-codigo")
+
+    def test_sem_tipo_que_diga_algo_vale_o_conteudo_como_no_navegador(self):
+        for tipo in (None, "", "charset=utf-8", "*/*", "application/unknown", "text/html", "TEXT/HTML; charset=utf-8", "application/xhtml+xml", "text/xml"):
+            for ref in ({}, CONHECIDA):
+                with self.subTest(tipo=tipo, conhecida=bool(ref)):
+                    l = ler(BOA, ref=ref, cabecalhos={} if tipo is None else {"Content-Type": tipo})
+                    self.assertEqual((l.estado, l.causa, l.arquivo), ("ok", "", False))
+        for tipo in ("text/plain", "", "charset=utf-8"):
+            for texto in ('{"status": "ok", "fila": 0}', "window.loja = {itens: []};", "Estamos funcionando normalmente."):
+                with self.subTest(tipo=tipo, texto=texto):
+                    self.assertEqual(ler(texto, cabecalhos={"Content-Type": tipo}).estado, "ok", "endereço de sistema vigiado de propósito")
+                    self.assertEqual(ler(texto, ref=CONHECIDA, cabecalhos={"Content-Type": tipo}).causa, "virou-codigo")
+
+    def test_pagina_que_o_navegador_baixa_em_vez_de_mostrar(self):
+        def ler_com(valor, ref):
+            return ler(BOA, ref=ref, cabecalhos={"Content-Type": "text/html", "Content-Disposition": valor})
+        for valor in ("attachment", 'Attachment; filename="lp.html"'):
+            self.assertEqual(ler_com(valor, CONHECIDA).causa, "virou-arquivo")
+            self.assertEqual(ler_com(valor, {}).estado, "ok", "arquivo vigiado de propósito")
+        self.assertEqual(ler_com("inline", CONHECIDA).estado, "ok")
+
+    def test_pagina_que_nao_fecha_o_html_tambem_e_pagina_conhecida(self):
+        ref = {}
+        for _ in range(3):
+            ref = avaliacao.aprender(ref, ler(BOA.replace("</html>", ""), cabecalhos={"Content-Type": "text/html"}))
+        self.assertEqual(ler("", ref=ref, e_html=False, cabecalhos={"Content-Type": "application/json"}).causa, "virou-codigo")
+        self.assertEqual(ler("", ref=ref, e_html=False, cabecalhos={"Content-Type": "application/zip"}).causa, "virou-arquivo")
+
+    def test_endereco_de_sistema_que_mostra_uma_pagina_por_um_tempo_nao_vira_alarme(self):
+        """Um /saude que responde JSON e, durante uma troca de versão, mostra a página de aviso da hospedagem."""
+        def json():
+            return ler("", ref=ref, e_html=False, cabecalhos={"Content-Type": "application/json"})
+        ref = {}
+        for l in [json] * 5 + [ler] * 4 + [json]:
+            l = l()
+            self.assertEqual(l.estado, "ok")
+            ref = avaliacao.aprender(ref, l)
+        for _ in range(300):
+            ref = avaliacao.aprender(ref, ler(ref=ref))
+        self.assertEqual(json().causa, "virou-codigo", "depois de um dia inteiro como página, passa a ser página")
+
+    def test_texto_obrigatorio_vale_tambem_em_endereco_de_sistema(self):
+        com = config.replace(SITE, precisa_ter='"status": "ok"')
+
+        def json(texto, **mais):
+            return ler("", site=com, e_html=False, texto=texto, cabecalhos={"Content-Type": "application/json"}, **mais)
+        self.assertEqual(json('{"status":  "OK", "fila": 0}').estado, "ok")
+        self.assertEqual(json('{"status": "fora"}').causa, "texto-sumiu")
+        self.assertEqual(json("").causa, "texto-sumiu", "resposta vazia não tem o texto")
+        self.assertEqual(ler("", site=com, e_html=False, cabecalhos={"Content-Type": "application/pdf"}).estado, "ok")
+        self.assertEqual(ler("", site=com, ilegivel=True).estado, "ok", "o que não deu para ler não acusa ninguém")
+
+    def test_texto_obrigatorio_vale_no_que_a_pessoa_disse_que_e_assim_mesmo(self):
+        com = config.replace(SITE, precisa_ter="Escolha o seu pedido")
+        for causa, cabecalhos in (("virou-codigo", {"Content-Type": "text/plain"}),
+                                  ("virou-arquivo", {"Content-Type": "text/html", "Content-Disposition": "attachment"})):
+            aceita = {**CONHECIDA, "aceitas": [causa]}
+            with self.subTest(causa=causa):
+                self.assertEqual(ler("Escolha o SEU pedido", site=com, ref=aceita, cabecalhos=cabecalhos).estado, "ok")
+                self.assertEqual(ler("Em manutenção", site=com, ref=aceita, cabecalhos=cabecalhos).causa, "texto-sumiu")
+
+    def test_endereco_que_abre_um_aplicativo_esta_no_ar(self):
+        self.assertEqual(ler("", 302, aplicativo=True).estado, "ok")
+        self.assertEqual(ler("", 302, aplicativo=True, ref=CONHECIDA).estado, "ok")
+        self.assertEqual(ler(html("Kiwi", ""), aplicativo=True).estado, "ok", "página vazia que só chama o WhatsApp")
+        self.assertEqual(ler(html("Kiwi", "<h1>Internal Server Error</h1>"), aplicativo=True).causa, "erro-na-tela")
+        self.assertEqual(ler("", 302).estado, "fora")
 
     def test_arquivo_que_nao_e_pagina_basta_abrir(self):
         self.assertEqual(ler("", e_html=False).estado, "ok")

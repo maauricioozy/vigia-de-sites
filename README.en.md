@@ -228,7 +228,7 @@ These are the factory settings. The ones marked with * can be changed in **Ajust
 | Page down or broken | After 5 minutes* of trouble in a row and at least 3 visits |
 | The page is back | After 2 good visits in a row |
 | Up and down all the time | Just one message, and another when it goes 30 minutes without failing |
-| Was up and down, and is now down for good | One more message, after 1 hour without opening once |
+| Was up and down, and is now down for good | One more message, after 1 hour in which every visit failed |
 | The site blocked the watchman, taking it for a bot | After 30 minutes, as **Não consigo conferir** (I can't check). Never as an outage |
 | Takes more than 8 seconds* | After 3 slow visits in a row, at most once a day |
 | The WhatsApp link, form, tag or pixel is gone | After 30 minutes |
@@ -328,7 +328,7 @@ config.exemplo.toml   every option, commented
 
 | Command | What it does |
 |---|---|
-| `python -m unittest` | Runs the tests. There are about 200, in close to a minute |
+| `python -m unittest` | Runs the tests. There are about 240, in one or two minutes |
 | `python -m vigia --demo` | Opens the demo |
 | `python -m vigia --conferir https://example.com` | Visits the page once and shows the result in the terminal |
 | `python -m vigia --pasta data` | Uses another data folder, to test without touching yours |
@@ -336,7 +336,7 @@ config.exemplo.toml   every option, commented
 
 On Mac and Linux, the command is `python3`.
 
-`--conferir` (check) exits with 0 when the page is up, 1 when it is down or broken and 2 when it opened with a caveat, which makes it handy in other automations. The webhook channel sends JSON with the title, the text and the data of each event.
+`--conferir` (check) exits with 0 when the page is up, 1 when it is down or broken and 2 when it opened with a caveat, which makes it handy in other automations. The webhook channel sends JSON with the title, the text and the data of each event. When a page that was up and down goes down for good, a second `abriu` (opened) arrives with `de_vez` set to `true`. There is still only one `fechou` (closed).
 
 Want to improve something? Start with [CONTRIBUTING.md](.github/CONTRIBUTING.md). Found a security flaw? See [SECURITY.md](.github/SECURITY.md).
 

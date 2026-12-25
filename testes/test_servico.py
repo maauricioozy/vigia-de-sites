@@ -1,10 +1,11 @@
 """O comportamento que a pessoa sente: quando chega aviso, quantos chegam e o que eles dizem."""
+import random
 import re
 import sqlite3
 import unittest
 
 from testes.apoio import CAIU, Cenario, ComCenario, Falso, leitura
-from vigia import avisos, config, rede
+from vigia import avisos, banco, config, frases, rede
 
 DIA = 86400
 
@@ -47,9 +48,51 @@ class QuedaEVolta(ComCenario):
         self.assertTrue(c.vigia.situacao()["sites"][0]["instavel"])
         c.rodar(400)
         self.assertEqual(c.titulos[3:], ["🔴 Fora do ar: Kiwi", "🟢 Voltou: Kiwi"])
-        self.assertRegex(c.enviados[3][3], "Desde .*, a página não abriu nenhuma vez")
+        self.assertRegex(c.enviados[3][3], "Desde .*, todas as visitas falharam")
         self.assertIn("Antes disso ela caía e voltava.", c.enviados[3][3])
         self.assertLessEqual(c.enviados[3][0], 25 + 60 + 12)
+
+    def test_pagina_que_segue_abrindo_entre_as_visitas_nao_caiu_de_vez(self):
+        """De 15 em 15 minutos, cinco visitas seguidas podem acertar só os trechos ruins de uma página que abre o tempo todo entre elas."""
+        for semente in range(3):
+            c, sorte = self.cenario(conferir_a_cada_minutos=15), random.Random(semente)
+            trechos = [CAIU if sorte.random() < 0.7 else leitura() for _ in range(721)]
+            c.paginas["Kiwi"] = lambda m, trechos=trechos: trechos[int(m // 2)]
+            c.rodar(1440, passo=20)
+            self.assertIn("🔴 Cai e volta: Kiwi", c.titulos)
+            self.assertEqual([texto for *_, texto in c.enviados if "caía e voltava" in texto], [])
+
+    def test_quem_caiu_de_vez_so_pelo_anuncio_fica_sabendo_e_o_painel_concorda(self):
+        c = self.cenario()
+        c.so_para = "clique"
+        c.paginas["Kiwi"] = lambda m: CAIU if m < 10 or 25 <= m < 45 or m >= 50 else leitura()
+        c.rodar(130)
+        _, _, titulo, texto = c.enviados[-1]
+        s = c.vigia.situacao()["sites"][0]
+        self.assertEqual((titulo, s["instavel"]), ("🔴 Fora do ar: Kiwi", False))
+        self.assertIn(f"Desde {frases.quando(s['desde'], c.relogio.agora)}, todas as visitas falharam", texto)
+        self.assertIn("Só acontece para quem chega pelo anúncio", texto)
+
+    def test_vizinhas_que_caem_de_vez_saem_na_mesma_mensagem(self):
+        nomes = [f"Loja {i}" for i in range(10)]
+        c = self.cenario(nomes)
+        for n in nomes:
+            c.paginas[n] = lambda m: leitura("fora", "http-500", status=500, ip="203.0.113.5") if m < 10 or m >= 25 else leitura(ip="203.0.113.5")
+        c.rodar(120)
+        self.assertEqual([t for m, _, t, _ in c.enviados if m > 60], ["🔴 10 páginas com problema"])
+
+    def test_queda_aberta_pela_versao_1_0_0_tambem_ganha_o_aviso(self):
+        c = self.cenario()
+        c.paginas["Kiwi"] = lambda m: CAIU if m < 10 or m >= 25 else leitura()
+        c.rodar(45)
+        (id_, e), = c.vigia.estados.items()
+        del e["maquina"]["incidente"]["sem_abrir"]      # essa versão não guardava desde quando a página não abre
+        c.vigia.banco.gravar(banco.estado(id_, e))
+        c = c.reiniciar()
+        self.addCleanup(c.fechar)
+        c.rodar(60)
+        self.assertEqual(c.titulos[-1], "🔴 Fora do ar: Kiwi")
+        self.assertLessEqual(c.enviados[-1][0], 25 + 60 + 12)
 
     def test_site_que_falha_em_duas_de_cada_tres_visitas_avisa(self):
         c = self.cenario()
@@ -129,6 +172,13 @@ class QuedaEVolta(ComCenario):
         c.rodar(200)
         self.assertEqual(c.titulos, ["🔴 Fora do ar: Kiwi"] + ["🔴 Ainda fora do ar: Kiwi"] * 3)
 
+    def test_lembrete_de_pagina_que_cai_e_volta_diz_isso(self):
+        c = self.cenario(lembrar_a_cada_horas=1)
+        c.paginas["Kiwi"] = lambda m: CAIU if m % 30 < 20 else leitura()
+        c.rodar(300)
+        self.assertEqual(set(c.titulos[2:]), {"🔴 Cai e volta: Kiwi", "🔴 Ainda cai e volta: Kiwi"})
+        self.assertNotIn("Só aviso de novo", "".join(texto for *_, texto in c.enviados))
+
     def test_quem_responde_no_painel_antes_do_aviso_nao_recebe_o_aviso(self):
         c = self.cenario(confirmar_por_minutos=0)
         c.paginas["Kiwi"] = CAIU
@@ -179,6 +229,76 @@ class ProblemaDaqui(ComCenario):
         self.assertFalse(any("sem internet" in p["texto"] for p in c.vigia.situacao()["problemas"]))
         pausas = c.vigia.banco.ler("SELECT inicio, fim, motivo FROM pausas")
         self.assertEqual([p[2] for p in pausas], ["internet"])
+
+    def test_internet_que_volta_junto_com_o_vigia_nao_vira_pagina_fora(self):
+        c, fora = self.cenario(), leitura("fora", "conexao", status=0)
+        c.paginas["Kiwi"] = lambda m: fora if m < 10 or m >= 25 else leitura()
+        c.rodar(40)
+        antes = list(c.titulos)
+        c.internet = False
+        c.rodar(88)
+        c = c.reiniciar()
+        self.addCleanup(c.fechar)
+        c.internet = True
+        c.rodar(30)
+        self.assertEqual(c.titulos, antes, "ninguém olhou a página por 88 minutos: não dá para dizer que ela caiu de vez")
+        (inicio, fim, motivo), = c.vigia.banco.ler("SELECT inicio, fim, motivo FROM pausas")
+        self.assertEqual(motivo, "internet")
+        self.assertAlmostEqual((fim - inicio) / 60, 88, delta=3)
+
+    def test_sem_internet_e_depois_desligado_as_paradas_nao_se_somam(self):
+        c = self.cenario()
+        c.paginas["Kiwi"] = entre(10, 10**6, leitura("fora", "conexao", status=0))
+        c.rodar(10)
+        c.internet = False
+        c.rodar(30)
+        c = c.reiniciar(parado=300)
+        self.addCleanup(c.fechar)
+        c.internet = True
+        c.rodar(10)
+        (a, b), (d, e) = c.vigia.banco.ler("SELECT inicio, fim FROM pausas ORDER BY inicio")
+        self.assertTrue(a < b <= d < e)
+        self.assertAlmostEqual((e - a) / 60, 330, delta=5)
+
+    def test_sem_nenhuma_pagina_ligada_o_painel_nao_fala_da_internet(self):
+        c = self.cenario()
+        c.paginas["Kiwi"] = leitura("fora", "conexao", status=0)
+        c.internet = False
+        c.rodar(10)
+        self.assertTrue(any("sem internet" in p["texto"] for p in c.vigia.situacao()["problemas"]))
+        c.vigia.salvar_config(config.replace(c.vigia.config, sites=(config.replace(c.vigia.config.sites[0], ligado=False),)))
+        self.assertFalse(any("sem internet" in p["texto"] for p in c.vigia.situacao()["problemas"]), "sem visitas, ninguém descobriria que ela voltou")
+
+    def test_visita_que_atravessa_o_sono_do_computador_nao_vale(self):
+        """Ele dorme no meio da visita e acorda oito horas depois, com a rede ainda voltando: a falha não é de antes nem de agora."""
+        for instavel in (False, True):
+            for ronda_primeiro in (False, True):    # ao acordar, a ronda nota a parada antes ou depois de a visita terminar
+                with self.subTest(instavel=instavel, ronda_primeiro=ronda_primeiro):
+                    c, dormiu = self.cenario(), []
+
+                    def pagina(m):
+                        if m >= 50 and not dormiu:
+                            c.relogio.agora += 8 * 3600
+                            dormiu.append(c.minuto)
+                            if ronda_primeiro:
+                                c.vigia.passo()
+                            return CAIU
+                        return CAIU if dormiu and m < dormiu[0] + 3 or instavel and not dormiu and (m < 10 or 25 <= m < 45) else leitura()
+                    c.paginas["Kiwi"] = pagina
+                    c.rodar(50 + 8 * 60 + 60)
+                    self.assertTrue(dormiu)
+                    self.assertEqual([t for m, _, t, _ in c.enviados if m > 50 and "🔴" in t], [])
+                    self.assertEqual(c.vigia.situacao()["sites"][0]["estado"], "ok")
+
+    def test_relogio_acertado_logo_depois_do_sono_nao_cega_o_vigia(self):
+        c = self.cenario()
+        c.rodar(10)
+        c.relogio.agora += 3600
+        c.rodar(2)
+        c.relogio.agora -= 3 * 3600
+        c.paginas["Kiwi"] = CAIU
+        c.rodar(20)
+        self.assertEqual(c.titulos, ["🔴 Fora do ar: Kiwi"])
 
     def test_queda_de_verdade_enquanto_outro_site_abre(self):
         c = self.cenario(["Kiwi", "Padaria"])
@@ -543,6 +663,29 @@ class Retrato(ComCenario):
         c.rodar(10)
         s = c.vigia.situacao()["sites"][0]
         self.assertAlmostEqual(s["disponibilidade"], 1 - 60 / 250, delta=0.03)
+
+    def test_conta_do_mes_so_soma_o_tempo_vigiado(self):
+        c = self.cenario()
+        c.paginas["Kiwi"] = entre(60, 690)
+        c.rodar(90)
+        c = c.reiniciar(parado=600)
+        self.addCleanup(c.fechar)
+        c.rodar(30)
+        r = c.vigia.situacao()["resumo"]
+        self.assertAlmostEqual(r["fora_no_mes"] / 60, 30, delta=6)
+        self.assertAlmostEqual(r["verba_no_mes"], 100 * 30 / 1440, delta=0.5)
+        dias = c.vigia.detalhes(c.vigia.config.sites[0].id)["dias"]
+        self.assertAlmostEqual(sum(d["fora"] for d in dias), 30, delta=6)
+
+    def test_testar_agora_usa_o_que_o_vigia_ja_sabe_da_pagina(self):
+        c, vistos = self.cenario(), []
+        c.rodar(20)
+        c.vigia._checar = lambda site, ref, *a: vistos.append(ref) or leitura()
+        s = c.vigia.config.sites[0]
+        for site in (s, config.Site("Nova", "https://nova.example/")):
+            c.vigia.experimentar(site)
+        self.assertEqual(vistos, [c.vigia.estados[s.id]["ref"], {}])
+        self.assertTrue(vistos[0])
 
     def test_segredo_nao_sai_no_retrato(self):
         c = self.cenario()

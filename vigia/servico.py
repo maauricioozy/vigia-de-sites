@@ -63,6 +63,11 @@ def _decidindo(maquina: dict) -> int:
     return maquina["suspeitas"].get("queda", {}).get("vezes", 0)
 
 
+def _olhado(a: float, b: float, pausas: list[tuple[float, float]]) -> float:
+    """Segundos entre `a` e `b` em que o vigia estava olhando."""
+    return max(0.0, b - a) - sum(max(0.0, min(b, d) - max(a, c)) for c, d in pausas)
+
+
 class Vigia:
     def __init__(self, pasta: Path, *, ao_vivo: bool = True, relogio=time.time, checar=checagem.checar,
                  so_para_quem=checagem.so_para_quem, internet=rede.internet_daqui, enviar=avisos.enviar,
@@ -90,6 +95,13 @@ class Vigia:
         self.estados: dict[str, dict] = {}
         for site, dados in self.banco.ler("SELECT site, dados FROM estados"):
             self.estados[site] = bd.json.loads(dados)
+            inc = self.estados[site]["maquina"]["incidente"]
+            if inc and inc["instavel"] and "sem_abrir" not in inc:
+                # aberto pela versão 1.0.0, que não guardava desde quando a página não abre
+                linha = self.banco.ler("SELECT MIN(ts) FROM leituras WHERE site = ? AND estado IN ('fora', 'quebrada') AND ts > COALESCE((SELECT "
+                                       "MAX(ts) FROM leituras WHERE site = ? AND estado IN ('ok', 'lenta', 'atencao')), 0) AND ts > "
+                                       "COALESCE((SELECT MAX(fim) FROM pausas), 0)", (site, site))
+                inc["sem_abrir"] = linha[0][0] if linha else None
         self.proxima: dict[str, float] = {}
         self.visitando: dict[str, str] = {}         # site -> servidor
         self.eventos: list[dict] = [bd.json.loads(d) for (d,) in self.banco.ler("SELECT dados FROM eventos ORDER BY ts")]
@@ -104,7 +116,8 @@ class Vigia:
         self.ultima_leitura: float | None = self.banco.guardado("ultima_leitura")
         self.ultimo_passo: float = self.banco.guardado("ultimo_passo") or relogio()
         self._gravou_passo = 0.0
-        self.sem_internet_desde: float | None = None
+        self.sem_internet_desde: float | None = self.banco.guardado("sem_internet_desde")
+        self._acordou = 0.0                         # quando a ronda voltou da última parada
         self.relogio_errado = 0.0
         self._deu_certo: deque = deque(maxlen=50)   # (instante, site) das leituras que chegaram a uma resposta
         self._ultima_prova = (-1e9, True, 0.0)
@@ -254,7 +267,10 @@ class Vigia:
         if parado > PARADO:
             log.info("fiquei parado por %s", frases.duracao(parado))
             with self.trava:
+                # as duas pausas não contam o mesmo tempo: a da internet acaba onde a do computador começa
+                self._internet_voltou(max(self.ultimo_passo, self.sem_internet_desde or 0))
                 self._pausa(self.ultimo_passo, agora, "desligado")
+                self._acordou = agora
                 for i, s in enumerate(s for s in self.config.sites if s.ligado):
                     self.proxima[s.id] = agora + min(i * 0.3, 30)
                 if self.config.avisar_se_ficou_parado and parado > 600 and self.config.sites:
@@ -283,14 +299,21 @@ class Vigia:
             self.proxima = {k: agora for k in self.proxima}
             self._ultimo_despacho = self._ultimo_sinal = -1e9
             self._limpou = 0.0
+            self._acordou = min(self._acordou, agora)
+            if self.sem_internet_desde:
+                self.sem_internet_desde = min(self.sem_internet_desde, agora)
+                self.banco.gravar(bd.guardar("sem_internet_desde", self.sem_internet_desde))
             self.banco.gravar(("UPDATE incidentes SET inicio = ? WHERE fim IS NULL AND inicio > ?", (agora, agora)))
 
     def _pausa(self, inicio: float, fim: float, motivo: str) -> None:
-        self.banco.gravar(("INSERT OR REPLACE INTO pausas VALUES (?, ?, ?)", (inicio, fim, motivo)))
         for e in self.estados.values():
             e["maquina"] = incidente.esquecer_suspeitas(e["maquina"])
-            if e["maquina"]["incidente"]:
-                e["maquina"]["incidente"]["parado"] = [inicio, fim]
+            aberto = e["maquina"]["incidente"]
+            if aberto:
+                antes = aberto.get("parado")
+                aberto["parado"] = [antes[0] if antes and antes[1] == inicio else inicio, fim]
+        self.banco.gravar(("INSERT OR REPLACE INTO pausas VALUES (?, ?, ?)", (inicio, fim, motivo)),
+                          *(bd.estado(k, e) for k, e in self.estados.items()))
 
     # -------------------------------------------------------------- visitas
 
@@ -316,10 +339,16 @@ class Vigia:
             with self.trava:
                 e = self.estados.get(site.id) or self._estado_novo(inicio)
                 ref = dict(e["ref"])
-                m, c = e["maquina"], self.config
-                seguidas = 1 + m["suspeitas"].get("queda", {}).get("vezes", 0) if (m["incidente"] or {}).get("grupo") != "queda" else 0
-                investiga = seguidas == min(2, self.regras.visitas)
+                m, c, regras = e["maquina"], self.config, self.regras
+                aberto = m["incidente"] or {}
+                seguidas = 1 + m["suspeitas"].get("queda", {}).get("vezes", 0) if aberto.get("grupo") != "queda" else 0
+                # a visita que vai dizer "caiu de vez" também precisa saber para quem a página quebra
+                de_vez = aberto.get("instavel") and "de_vez" not in aberto and inicio - (aberto.get("sem_abrir") or inicio) >= regras.janela
+                investiga = seguidas == min(2, regras.visitas) or de_vez
             l = self._checar(site, ref, c.lento_a_partir_de_segundos, c.desistir_em_segundos)
+            if self._atravessou_parada(inicio):
+                espera = 0.0
+                return
             if l.grupo == "queda" and not self._internet_ok(site, l, inicio):
                 espera = 30.0
                 return
@@ -327,6 +356,9 @@ class Vigia:
             respondeu = l.status or l.causa in ("redirecionamentos", "fechou")
             so_para = self._so_para_quem(site, ref, c.desistir_em_segundos) if l.grupo == "queda" and investiga and respondeu else None
             with self.trava:
+                if self._atravessou_parada(inicio):
+                    espera = 0.0
+                    return
                 if self._site(site.id) == site and site.ligado:
                     self._registrar(site, l, min(inicio, self.relogio()), so_para)
                     espera = self._intervalo(site.id, inicio)
@@ -342,6 +374,10 @@ class Vigia:
                 if self.proxima.get(site.id) == math.inf:
                     self.proxima[site.id] = self.relogio() + espera
 
+    def _atravessou_parada(self, inicio: float) -> bool:
+        """O computador dormiu no meio da visita. A resposta, boa ou ruim, não diz nada de antes nem de agora: visita de novo."""
+        return inicio < self._acordou or self.relogio() - inicio > PARADO + 4 * self.config.desistir_em_segundos
+
     def _estado_novo(self, agora: float) -> dict:
         return {"desde": agora, "maquina": incidente.novo(), "ref": {}, "ultima": None, "so_para": "", "menores": {}}
 
@@ -349,8 +385,9 @@ class Vigia:
         c = self.config
         m = self.estados[id_]["maquina"]
         aberto = m["incidente"]
-        # visita mais vezes enquanto decide: suspeita de queda, volta por confirmar ou queda recente
-        if "queda" in m["suspeitas"] or aberto and (aberto["boas"] or aberto["grupo"] == "queda" and agora - aberto["inicio"] < 3600):
+        # visita mais vezes enquanto decide: suspeita de queda, volta por confirmar, queda recente ou página que cai e volta e parou de abrir
+        if "queda" in m["suspeitas"] or aberto and (aberto["boas"] or aberto["grupo"] == "queda" and agora - aberto["inicio"] < 3600 or
+                                                    aberto["instavel"] and aberto.get("sem_abrir") and "de_vez" not in aberto):
             return self._pressa()
         return c.conferir_a_cada_minutos * 60 * self._sorteio(0.9, 1.1)
 
@@ -366,7 +403,9 @@ class Vigia:
             self._ultima_prova = (agora, tem, desvio)
         with self.trava:
             if not tem:
-                self.sem_internet_desde = self.sem_internet_desde or agora
+                if not self.sem_internet_desde:
+                    self.sem_internet_desde = agora
+                    self.banco.gravar(bd.guardar("sem_internet_desde", agora))      # o vigia pode ser reiniciado antes de ela voltar
                 return False
             self._internet_voltou(agora)
             self.relogio_errado = desvio if abs(desvio) > 86400 else 0.0
@@ -377,6 +416,7 @@ class Vigia:
         if self.sem_internet_desde:
             self._pausa(self.sem_internet_desde, agora, "internet")
             self.sem_internet_desde = None
+            self.banco.gravar(bd.guardar("sem_internet_desde", None))
 
     def _mora_em(self, site: cfg.Site) -> set[str]:
         ultima = (self.estados.get(site.id) or {}).get("ultima") or {}
@@ -420,7 +460,8 @@ class Vigia:
         self.banco.gravar(*ops, bd.estado(site.id, e), bd.guardar("ultima_leitura", ts))
 
     def _acontecer(self, site: cfg.Site, e: dict, tipo: str, inc: dict, l: avaliacao.Leitura, ts: float) -> list[tuple]:
-        base = {"nome": site.nome, "endereco": site.endereco, "site": site.id, "anuncio": site.anuncio, "verba": site.verba_por_dia}
+        base = {"nome": site.nome, "endereco": site.endereco, "site": site.id, "anuncio": site.anuncio, "verba": site.verba_por_dia,
+                "lembrar": bool(self.config.lembrar_a_cada_horas)}
         if tipo == "abriu":
             inc["id"] = e["maquina"]["incidente"]["id"] = secrets.token_hex(6)
             herdado = e.pop("herdado", None)
@@ -441,11 +482,11 @@ class Vigia:
                      (inc["id"], site.id, site.nome, inc["grupo"], l.estado, l.causa, l.frase, e["so_para"], inc["inicio"],
                       int(inc["instavel"]), site.verba_por_dia if site.tem_anuncio else 0))]
         if tipo in ("lembrete", "caiu_de_vez"):
-            de_vez = tipo == "caiu_de_vez"
             if inc["grupo"] == "queda":
-                self._anunciar(site, {**base, "tipo": "abriu" if de_vez else "lembrete", "grupo": "queda", "estado": l.estado, "causa": l.causa,
-                                      "frase": l.frase, "dica": l.dica, "inicio": inc["sem_abrir" if de_vez else "inicio"], "vezes": inc["vezes"],
-                                      "instavel": False, "de_vez": de_vez, "so_para": e["so_para"]}, ts)
+                de_vez = bool(inc.get("de_vez"))
+                self._anunciar(site, {**base, "tipo": "abriu" if tipo == "caiu_de_vez" else "lembrete", "grupo": "queda", "estado": l.estado,
+                                      "causa": l.causa, "frase": l.frase, "dica": l.dica, "inicio": inc["sem_abrir" if de_vez else "inicio"],
+                                      "vezes": inc["vezes"], "instavel": inc["instavel"] and not de_vez, "de_vez": de_vez, "so_para": e["so_para"]}, ts)
             return []
         fecha = [("UPDATE incidentes SET fim = ? WHERE id = ?", (inc["fim"], inc.get("id", "")))]
         if tipo == "trocou":
@@ -546,7 +587,9 @@ class Vigia:
             if not self.eventos:
                 return
             outras = any(s.ligado and s.id in self.estados and _decidindo(self.estados[s.id]["maquina"]) for s in self.config.sites)
-            espera = self._agrupar[1] if outras or agora - self._ultimo_despacho < 600 else self._agrupar[0]
+            # quem caiu de vez costuma ter vizinhas no mesmo servidor, que completam o prazo logo depois
+            juntar = outras or any(e.get("de_vez") for e in self.eventos) or agora - self._ultimo_despacho < 600
+            espera = self._agrupar[1] if juntar else self._agrupar[0]
             if agora - self.eventos[0]["ts"] < espera:
                 return
             juntos, self.eventos = self.eventos, []
@@ -667,7 +710,9 @@ class Vigia:
 
     def experimentar(self, site: cfg.Site) -> dict:
         """Uma visita só, para mostrar antes de salvar. Não entra no histórico."""
-        l = self._checar(site, {}, self.config.lento_a_partir_de_segundos, self.config.desistir_em_segundos)
+        with self.trava:        # página já cadastrada: vale o que o vigia sabe dela, para não dizer aqui o contrário do painel
+            ref = next((dict(self.estados[s.id]["ref"]) for s in self.config.sites if s.endereco == site.endereco and s.id in self.estados), {})
+        l = self._checar(site, ref, self.config.lento_a_partir_de_segundos, self.config.desistir_em_segundos)
         pedido, chegou = cfg.urlsplit(site.endereco), l
         inicial = chegou.caminho in ("", "/") and pedido.path not in ("", "/")
         return {"estado": l.estado, "frase": l.frase, "dica": l.dica, "ms": round(l.segundos * 1000), "titulo": l.titulo, "js": l.monta_com_js,
@@ -694,7 +739,7 @@ class Vigia:
                                                                                  else " Nenhuma página está sendo vigiada.")})
             if self.banco.problema:
                 problemas.append({"nivel": "grave", "texto": self.banco.problema})
-            if self.sem_internet_desde:
+            if self.sem_internet_desde and ligados:
                 problemas.append({"nivel": "grave", "texto": f"Este computador está sem internet desde {frases.quando(self.sem_internet_desde, agora)}. As páginas não estão sendo conferidas."})
             if self.relogio_errado:
                 problemas.append({"nivel": "atencao", "texto": "O relógio deste computador está errado em mais de um dia. Acerte a data para o vigia conferir os certificados."})
@@ -704,6 +749,7 @@ class Vigia:
             if c.sites and not c.canais:
                 problemas.append({"nivel": "atencao", "acao": "avisos", "texto": "Você ainda não disse para onde mandar os avisos. Sem isso, só este painel mostra as quedas."})
             mes = agora - 30 * 86400
+            pausas = self._pausas(mes, agora)
             nomes = {s.id: s.nome for s in c.sites}
             destes = f"site IN ({', '.join('?' * len(nomes))})"
             quedas = [(max(a, mes), b or agora, v or 0) for a, b, v in self.banco.ler(
@@ -723,8 +769,8 @@ class Vigia:
                            "conferindo": sum(1 for s in ligados if s["estado"] in ("conferindo", "esperando")),
                            "sem_conferir": sum(1 for s in ligados if s["estado"] == "bloqueada"),
                            "verba_em_risco": sum(s["verba_por_dia"] for s in fora if s["anuncio"] != "nao"),
-                           "quedas_no_mes": len(quedas), "fora_no_mes": sum(b - a for a, b, _ in quedas),
-                           "verba_no_mes": sum(v * (b - a) / 86400 for a, b, v in quedas),
+                           "quedas_no_mes": len(quedas), "fora_no_mes": sum(_olhado(a, b, pausas) for a, b, _ in quedas),
+                           "verba_no_mes": sum(v * _olhado(a, b, pausas) / 86400 for a, b, v in quedas),
                            "verba_total": sum(s["verba_por_dia"] for s in ligados if s["anuncio"] != "nao")},
                 "avisos": [{"nome": x.nome, "tipo": x.tipo, "ultimo": self.canais.get(x.nome),
                             "na_fila": sum(1 for f in self.fila if f["canal"] == x.nome),
@@ -759,7 +805,7 @@ class Vigia:
         return {
             "id": s.id, "nome": s.nome, "endereco": s.endereco, "anuncio": s.anuncio, "verba_por_dia": s.verba_por_dia, "aparelho": s.aparelho,
             "precisa_ter": s.precisa_ter, "avisos": list(s.avisos), "ligado": s.ligado, "estado": estado, "frase": frase, "dica": dica,
-            "causa": (inc or {}).get("causa_agora", ""), "desde": inc["inicio"] if inc else e.get("desde"),
+            "causa": (inc or {}).get("causa_agora", ""), "desde": (inc.get("de_vez") and inc.get("sem_abrir") or inc["inicio"]) if inc else e.get("desde"),
             "instavel": bool(inc and inc["instavel"] and not inc.get("de_vez")), "voltando": bool(inc and inc["boas"]),
             "so_para": e.get("so_para", "") if estado in ("fora", "quebrada") else "",
             "ultima": u and u["ts"], "ms": u and u["ms"], "titulo": u and u["titulo"], "sinais": u["sinais"] if u else [], "js": bool(u and u["js"]),
@@ -792,16 +838,25 @@ class Vigia:
                     saida[i] = grupo
         return saida
 
+    def _pausas(self, inicio: float, agora: float) -> list[tuple[float, float]]:
+        """Trechos em que ninguém olhou as páginas, em ordem e sem contar duas vezes o que se sobrepõe."""
+        saida: list[tuple[float, float]] = []
+        for a, b in self.banco.ler("SELECT inicio, fim FROM pausas WHERE fim > ? ORDER BY inicio", (inicio,)):
+            a, b = max(a, inicio, saida[-1][1] if saida else 0), min(b, agora)
+            if b > a:
+                saida.append((a, b))
+        return saida
+
     def _disponibilidade(self, id_: str, desde: float, inicio: float, agora: float) -> float | None:
         """Parte do tempo vigiado em que a página estava boa. Tempo com o vigia parado não conta para nenhum lado."""
         inicio = max(inicio, desde)
-        pausas = [(max(a, inicio), min(b, agora)) for a, b in self.banco.ler("SELECT inicio, fim FROM pausas WHERE fim > ?", (inicio,))]
+        pausas = self._pausas(inicio, agora)
         quedas = [(max(a, inicio), min(b or agora, agora)) for a, b in
                   self.banco.ler("SELECT inicio, fim FROM incidentes WHERE site = ? AND grupo = 'queda' AND (fim IS NULL OR fim > ?)", (id_, inicio))]
-        vigiado = agora - inicio - sum(max(0, b - a) for a, b in pausas)
+        vigiado = _olhado(inicio, agora, pausas)
         if vigiado < 600:
             return None
-        fora = sum(max(0, b - a) - sum(max(0, min(b, d) - max(a, c)) for c, d in pausas) for a, b in quedas)
+        fora = sum(_olhado(a, b, pausas) for a, b in quedas)
         return max(0.0, min(1.0, 1 - fora / vigiado))
 
     def detalhes(self, id_: str) -> dict:
@@ -815,14 +870,15 @@ class Vigia:
                     "dias": self._dias(id_, agora)}
 
     def _dias(self, id_: str, agora: float) -> list[dict]:
-        """Minutos com problema em cada um dos últimos 30 dias."""
+        """Minutos com problema em cada um dos últimos 30 dias, sem o tempo em que o vigia estava parado."""
         hoje = time.localtime(agora)
         saida = []
         desde = (self.estados.get(id_) or {}).get("desde", agora)
         quedas = self.banco.ler("SELECT inicio, fim FROM incidentes WHERE site = ? AND grupo = 'queda'", (id_,))
+        pausas = self._pausas(agora - 31 * 86400, agora)
         for n in range(29, -1, -1):
             a = time.mktime((hoje.tm_year, hoje.tm_mon, hoje.tm_mday - n, 0, 0, 0, 0, 0, -1))
             b = time.mktime((hoje.tm_year, hoje.tm_mon, hoje.tm_mday - n + 1, 0, 0, 0, 0, 0, -1))
-            fora = sum(max(0, min(f or agora, b) - max(i, a)) for i, f in quedas)
+            fora = sum(_olhado(max(i, a), min(f or agora, b), pausas) for i, f in quedas)
             saida.append({"dia": a, "vigiado": b > desde, "fora": round(fora / 60)})
         return saida

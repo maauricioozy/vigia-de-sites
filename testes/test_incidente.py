@@ -54,6 +54,23 @@ class RegraDeIncidente(unittest.TestCase):
         eventos = rodar([Q] * 8 + [O] * 5 + ([Q] * 70 + [O] * 20) * 6)
         self.assertEqual([e[1] for e in eventos], ["abriu", "fechou", "abriu", "caiu_de_vez"])
 
+    def test_voltar_lenta_e_cair_de_novo_continua_no_mesmo_incidente(self):
+        instavel = [Q] * 8 + [O] * 5 + [Q] * 10
+        self.assertEqual([e[1] for e in rodar(instavel + ([L] * 4 + [Q] * 10) * 4 + [O] * 40)], ["abriu", "fechou", "abriu", "fechou"])
+        eventos = rodar(instavel + [L] * 40)
+        self.assertEqual([e[:2] for e in eventos], [(5, "abriu"), (9, "fechou"), (18, "abriu"), (53, "fechou"), (53, "abriu")])
+
+    def test_quem_caiu_de_vez_duas_vezes_fica_anotado_e_so_avisa_a_primeira(self):
+        e, nomes, ts = novo(), [], 0
+        for grupo in [Q] * 8 + [O] * 5 + [Q] * 70 + [O] * 5 + [Q] * 70:
+            e, eventos = avancar(e, grupo, "x", ts, Regras())
+            nomes += [n for n, _ in eventos]
+            ts += 60
+        self.assertEqual(nomes.count("caiu_de_vez"), 1)
+        self.assertTrue(e["incidente"]["de_vez"])
+        antes = e["incidente"]["sem_abrir"]
+        self.assertEqual(esquecer_suspeitas(e)["incidente"]["sem_abrir"], antes, "depois de dormir, o painel mostra a mesma hora do aviso")
+
     def test_uma_visita_boa_recomeca_a_conta_de_cair_de_vez(self):
         self.assertNotIn("caiu_de_vez", [e[1] for e in rodar([Q] * 8 + [O] * 5 + ([Q] * 59 + [O]) * 6)])
 

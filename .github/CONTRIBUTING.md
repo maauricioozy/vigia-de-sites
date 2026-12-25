@@ -13,7 +13,7 @@ Os relatos mais úteis são os de aviso errado: a página estava no ar e ele avi
 1. Faça um fork e crie um ramo.
 2. Tenha o Python 3.11 ou mais novo. Não há mais nada para instalar.
 3. Faça a mudança e veja funcionando. `python -m vigia --demo` abre a demonstração sem tocar no seu vigia de verdade, e `python -m vigia --pasta dados` usa uma pasta de dados só para o teste.
-4. Rode os testes: `python -m unittest`. São cerca de 200 e levam perto de um minuto.
+4. Rode os testes: `python -m unittest`. São cerca de 240 e levam um ou dois minutos.
 5. Abra o pull request contando o que muda para quem usa.
 
 Para o Vigia continuar simples e confiável:
