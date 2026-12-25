@@ -440,11 +440,12 @@ class Vigia:
             return [("INSERT INTO incidentes VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)",
                      (inc["id"], site.id, site.nome, inc["grupo"], l.estado, l.causa, l.frase, e["so_para"], inc["inicio"],
                       int(inc["instavel"]), site.verba_por_dia if site.tem_anuncio else 0))]
-        if tipo == "lembrete":
+        if tipo in ("lembrete", "caiu_de_vez"):
+            de_vez = tipo == "caiu_de_vez"
             if inc["grupo"] == "queda":
-                self._anunciar(site, {**base, "tipo": "lembrete", "grupo": "queda", "estado": l.estado, "causa": l.causa, "frase": l.frase,
-                                      "dica": l.dica, "inicio": inc["inicio"], "vezes": inc["vezes"], "instavel": False,
-                                      "so_para": e["so_para"]}, ts)
+                self._anunciar(site, {**base, "tipo": "abriu" if de_vez else "lembrete", "grupo": "queda", "estado": l.estado, "causa": l.causa,
+                                      "frase": l.frase, "dica": l.dica, "inicio": inc["sem_abrir" if de_vez else "inicio"], "vezes": inc["vezes"],
+                                      "instavel": False, "de_vez": de_vez, "so_para": e["so_para"]}, ts)
             return []
         fecha = [("UPDATE incidentes SET fim = ? WHERE id = ?", (inc["fim"], inc.get("id", "")))]
         if tipo == "trocou":
@@ -758,8 +759,9 @@ class Vigia:
         return {
             "id": s.id, "nome": s.nome, "endereco": s.endereco, "anuncio": s.anuncio, "verba_por_dia": s.verba_por_dia, "aparelho": s.aparelho,
             "precisa_ter": s.precisa_ter, "avisos": list(s.avisos), "ligado": s.ligado, "estado": estado, "frase": frase, "dica": dica,
-            "causa": (inc or {}).get("causa_agora", ""), "desde": inc["inicio"] if inc else e.get("desde"), "instavel": bool(inc and inc["instavel"]),
-            "voltando": bool(inc and inc["boas"]), "so_para": e.get("so_para", "") if estado in ("fora", "quebrada") else "",
+            "causa": (inc or {}).get("causa_agora", ""), "desde": inc["inicio"] if inc else e.get("desde"),
+            "instavel": bool(inc and inc["instavel"] and not inc.get("de_vez")), "voltando": bool(inc and inc["boas"]),
+            "so_para": e.get("so_para", "") if estado in ("fora", "quebrada") else "",
             "ultima": u and u["ts"], "ms": u and u["ms"], "titulo": u and u["titulo"], "sinais": u["sinais"] if u else [], "js": bool(u and u["js"]),
             "visitando": s.id in self.visitando, "erro_do_vigia": e.get("erro_do_vigia", ""), "validades": validades,
             **self._historico(s.id, e.get("desde", agora), (u and u["ts"], inc and inc.get("id"), agora // 60), agora),

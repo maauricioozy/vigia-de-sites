@@ -39,6 +39,18 @@ class QuedaEVolta(ComCenario):
         self.assertIn("🔴 Cai e volta: Kiwi", c.titulos)
         self.assertEqual(c.titulos[-1], "🟢 Voltou: Kiwi")
 
+    def test_caiu_voltou_e_caiu_de_vez(self):
+        c = self.cenario()
+        c.paginas["Kiwi"] = lambda m: CAIU if m < 10 or 25 <= m < 300 else leitura()
+        c.rodar(60)
+        self.assertEqual(c.titulos, ["🔴 Fora do ar: Kiwi", "🟢 Voltou: Kiwi", "🔴 Cai e volta: Kiwi"])
+        self.assertTrue(c.vigia.situacao()["sites"][0]["instavel"])
+        c.rodar(400)
+        self.assertEqual(c.titulos[3:], ["🔴 Fora do ar: Kiwi", "🟢 Voltou: Kiwi"])
+        self.assertRegex(c.enviados[3][3], "Desde .*, a página não abriu nenhuma vez")
+        self.assertIn("Antes disso ela caía e voltava.", c.enviados[3][3])
+        self.assertLessEqual(c.enviados[3][0], 25 + 60 + 12)
+
     def test_site_que_falha_em_duas_de_cada_tres_visitas_avisa(self):
         c = self.cenario()
         vez = iter(range(10**6))

@@ -34,7 +34,7 @@ def esquecer_suspeitas(e: dict) -> dict:
     e = copy.deepcopy(e)
     e["suspeitas"], e["hora"] = {}, []
     if e["incidente"]:
-        e["incidente"].update(boas=0, primeira_boa=None)
+        e["incidente"].update(boas=0, primeira_boa=None, sem_abrir=None)
     return e
 
 
@@ -54,6 +54,13 @@ def avancar(e: dict, grupo: str, causa: str, ts: float, regras: Regras) -> tuple
     if aberto:
         if grupo == aberto["grupo"]:
             aberto.update(boas=0, primeira_boa=None, causa_agora=causa, vezes=aberto["vezes"] + 1)
+            if aberto["instavel"]:
+                # quem foi avisado de que ela cai e volta precisa saber quando ela cai de vez: a decisão sobre o anúncio muda.
+                # O prazo é a mesma janela que diz se uma página cai e volta, e a notícia sai uma vez só por incidente.
+                aberto["sem_abrir"] = aberto.get("sem_abrir") or ts
+                if "de_vez" not in aberto and ts - aberto["sem_abrir"] >= regras.janela:
+                    aberto.update(de_vez=True, avisado=ts)
+                    eventos.append(("caiu_de_vez", dict(aberto)))
             if regras.lembrar and ts - aberto["avisado"] >= regras.lembrar:
                 aberto["avisado"] = ts
                 eventos.append(("lembrete", dict(aberto)))
@@ -61,6 +68,9 @@ def avancar(e: dict, grupo: str, causa: str, ts: float, regras: Regras) -> tuple
             # site barrado não prova que voltou; por isso o bloqueio não conta como leitura boa durante uma queda
             aberto["boas"] += 1
             aberto["primeira_boa"] = aberto["primeira_boa"] or ts
+            aberto["sem_abrir"] = None
+            if "de_vez" in aberto:
+                aberto["de_vez"] = False  # já foi dito, e ela voltou a abrir
             calma = ts - aberto["primeira_boa"] >= regras.estavel if aberto["instavel"] else True
             if aberto["boas"] >= 2 and calma:
                 eventos.append(("fechou", {**aberto, "fim": aberto["primeira_boa"]}))
@@ -89,7 +99,7 @@ def avancar(e: dict, grupo: str, causa: str, ts: float, regras: Regras) -> tuple
     if e["incidente"]:
         eventos.append(("trocou", {**e["incidente"], "fim": s["inicio"]}))
     e["incidente"] = {"grupo": grupo, "causa": causa, "causa_agora": causa, "inicio": inicio, "confirmado": ts, "avisado": ts,
-                      "vezes": vezes, "boas": 0, "primeira_boa": None, "instavel": instavel}
+                      "vezes": vezes, "boas": 0, "primeira_boa": None, "instavel": instavel, "sem_abrir": s["inicio"]}
     e["suspeitas"].pop(grupo, None)
     eventos.append(("abriu", dict(e["incidente"])))
     return e, eventos

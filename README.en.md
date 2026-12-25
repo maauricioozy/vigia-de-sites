@@ -228,6 +228,7 @@ These are the factory settings. The ones marked with * can be changed in **Ajust
 | Page down or broken | After 5 minutes* of trouble in a row and at least 3 visits |
 | The page is back | After 2 good visits in a row |
 | Up and down all the time | Just one message, and another when it goes 30 minutes without failing |
+| Was up and down, and is now down for good | One more message, after 1 hour without opening once |
 | The site blocked the watchman, taking it for a bot | After 30 minutes, as **Não consigo conferir** (I can't check). Never as an outage |
 | Takes more than 8 seconds* | After 3 slow visits in a row, at most once a day |
 | The WhatsApp link, form, tag or pixel is gone | After 30 minutes |

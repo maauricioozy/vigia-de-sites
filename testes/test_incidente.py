@@ -1,6 +1,6 @@
 import unittest
 
-from vigia.incidente import Regras, avancar, novo
+from vigia.incidente import Regras, avancar, esquecer_suspeitas, novo
 
 
 def rodar(sequencia, passo=60, regras=Regras()):
@@ -45,6 +45,26 @@ class RegraDeIncidente(unittest.TestCase):
     def test_nova_queda_logo_depois_da_volta_ja_nasce_instavel(self):
         eventos = rodar(([Q] * 40 + [O] * 20) * 5)
         self.assertEqual([(e[1], e[4]) for e in eventos], [("abriu", False), ("fechou", False), ("abriu", True)])
+
+    def test_instavel_que_cai_de_vez_e_noticia_nova(self):
+        eventos = rodar([Q] * 8 + [O] * 5 + [Q] * 300 + [O] * 40)
+        self.assertEqual([(e[0], e[1]) for e in eventos], [(5, "abriu"), (9, "fechou"), (18, "abriu"), (73, "caiu_de_vez"), (343, "fechou")])
+
+    def test_cair_de_vez_e_dito_uma_vez_so_por_incidente(self):
+        eventos = rodar([Q] * 8 + [O] * 5 + ([Q] * 70 + [O] * 20) * 6)
+        self.assertEqual([e[1] for e in eventos], ["abriu", "fechou", "abriu", "caiu_de_vez"])
+
+    def test_uma_visita_boa_recomeca_a_conta_de_cair_de_vez(self):
+        self.assertNotIn("caiu_de_vez", [e[1] for e in rodar([Q] * 8 + [O] * 5 + ([Q] * 59 + [O]) * 6)])
+
+    def test_tempo_sem_visitar_nao_conta_como_pagina_fora(self):
+        e, ts = novo(), 0
+        for grupo in [Q] * 8 + [O] * 5 + [Q] * 30:
+            e, _ = avancar(e, grupo, "x", ts, Regras())
+            ts += 60
+        self.assertTrue(e["incidente"]["instavel"])
+        e, eventos = avancar(esquecer_suspeitas(e), Q, "x", ts + 5 * 3600, Regras())
+        self.assertEqual(eventos, [])
 
     def test_uma_leitura_boa_no_meio_da_queda_nao_fecha(self):
         self.assertEqual([e[1] for e in rodar([Q] * 10 + [O] + [Q] * 10)], ["abriu"])

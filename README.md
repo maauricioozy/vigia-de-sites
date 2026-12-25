@@ -223,6 +223,7 @@ Estes são os tempos de fábrica. Os marcados com * mudam em **Ajustes**.
 | Página fora do ar ou quebrada | Depois de 5 minutos* seguidos de problema e pelo menos 3 visitas |
 | A página voltou | Depois de 2 visitas boas seguidas |
 | Cai e volta o tempo todo | Um aviso só, e outro quando ela passar 30 minutos sem falhar |
+| Caía e voltava, e agora caiu de vez | Mais um aviso, depois de 1 hora sem abrir nenhuma vez |
 | O site barrou o vigia por achar que é um robô | Depois de 30 minutos, como **Não consigo conferir**. Nunca como queda |
 | Demora mais de 8 segundos* | Depois de 3 visitas lentas seguidas, no máximo uma vez por dia |
 | Sumiu o WhatsApp, o formulário, a tag ou o pixel | Depois de 30 minutos |

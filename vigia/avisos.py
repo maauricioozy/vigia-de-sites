@@ -75,7 +75,9 @@ def _linhas(e: dict, agora: float) -> list[str]:
     if e["tipo"] == "lembrete":
         saida.append(f"{desde}, há {frases.duracao(agora - e['inicio'])}.")
     elif e["instavel"]:
-        saida.append(f"{desde}, a página ora abre, ora falha. Só aviso de novo quando ela passar 30 minutos sem falhar.")
+        saida.append(f"{desde}, a página ora abre, ora falha. Só aviso de novo se ela cair de vez ou quando passar 30 minutos sem falhar.")
+    elif e.get("de_vez"):
+        saida.append(f"{desde}, a página não abriu nenhuma vez. Antes disso ela caía e voltava. Só aviso de novo quando ela passar 30 minutos sem falhar.")
     else:
         saida.append(f"{desde}. Conferi {frases.vezes(e['vezes'])} antes de avisar.")
     if e.get("so_para"):

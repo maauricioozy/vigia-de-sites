@@ -336,6 +336,9 @@ def avaliar(v, site, ref: dict | None = None, lenta_a_partir_de: float = 8, limi
     if not 200 <= v.status < 300:
         return problema("fora", f"http-{v.status}")
     if not v.e_html or v.ilegivel:
+        # PDF, imagem e endereço de sistema vigiado de propósito bastam abrir. Já a página que virou código na tela quebrou
+        if not v.e_html and ref.get("fechava", 0) >= 3 and re.search(r"json|javascript|css", v.cabecalho("Content-Type"), re.I):
+            return problema("quebrada", "virou-codigo")
         return l
 
     causa = _quebrada(v, pag, titulo)
@@ -379,7 +382,7 @@ def aprender(ref: dict, l: Leitura) -> dict:
 def aceitar(ref: dict, causa: str, l: Leitura | None = None) -> dict:
     """A pessoa disse que é assim mesmo: o que mudou passa a ser o normal."""
     novo = dict(ref)
-    if causa in ("outro-site", "foi-para-a-inicial", "encolheu", "cortada"):
+    if causa in ("outro-site", "foi-para-a-inicial", "encolheu", "cortada", "virou-codigo"):
         for k in ("host", "caminho", "tamanhos", "fechava"):
             novo.pop(k, None)
     elif causa.startswith("sinal-"):

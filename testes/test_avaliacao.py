@@ -86,6 +86,14 @@ class BoaQuePareceQuebrada(unittest.TestCase):
                 l = ler(pagina)
                 self.assertEqual((l.estado, l.causa), ("ok", ""))
 
+    def test_pagina_que_vira_codigo(self):
+        def tipo(t, ref=CONHECIDA):
+            return ler("", ref=ref, e_html=False, cabecalhos={"Content-Type": t})
+        self.assertEqual(tipo("application/json").causa, "virou-codigo")
+        self.assertEqual(tipo("application/pdf").estado, "ok")
+        self.assertEqual(tipo("application/json", ref={"tamanhos": [0, 0, 0]}).estado, "ok", "endereço de sistema vigiado de propósito")
+        self.assertEqual(tipo("application/json", ref=avaliacao.aceitar(CONHECIDA, "virou-codigo")).estado, "ok")
+
     def test_arquivo_que_nao_e_pagina_basta_abrir(self):
         self.assertEqual(ler("", e_html=False).estado, "ok")
         self.assertEqual(ler("", ilegivel=True).estado, "ok")
