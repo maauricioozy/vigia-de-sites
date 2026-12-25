@@ -1,5 +1,9 @@
 # Histórico de mudanças
 
+## 1.0.2 (25/12/2026)
+
+- Página com um texto enorme não prende mais o vigia por alguns segundos. No pior caso medido, comparar o texto leva menos da metade do tempo.
+
 ## 1.0.1 (25/12/2026)
 
 - Página que caía e voltava e depois cai de vez ganha um aviso próprio, depois de 1 hora em que todas as visitas falharam. Antes, a última mensagem continuava dizendo que ela ora abria, ora falhava. No webhook, esse aviso chega com `de_vez`.

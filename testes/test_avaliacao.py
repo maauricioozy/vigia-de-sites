@@ -1,4 +1,5 @@
 """A página que veio é a página que a pessoa espera ver? Aqui ficam as que enganam: quebradas com status 200 e boas que parecem quebradas."""
+import unicodedata
 import unittest
 
 from testes.apoio import BOA, TEXTO, html
@@ -262,6 +263,14 @@ class BoaQuePareceQuebrada(unittest.TestCase):
     def test_arquivo_que_nao_e_pagina_basta_abrir(self):
         self.assertEqual(ler("", e_html=False).estado, "ok")
         self.assertEqual(ler("", ilegivel=True).estado, "ok")
+
+
+class CompararTextos(unittest.TestCase):
+    def test_simples_tira_todo_acento_que_existe_e_junta_os_espacos(self):
+        acentos = "".join(c for c in map(chr, range(0x110000)) if unicodedata.combining(c))
+        self.assertGreater(len(acentos), 800)
+        self.assertEqual(avaliacao.simples(f"\u00a0 A{acentos}ção\x1c\u2028À\t VISTA… já ’ok’ \ufb01m\n"), "acao a vista... ja 'ok' fim")
+        self.assertEqual(avaliacao.simples(""), "")
 
 
 class RespostaDoServidor(unittest.TestCase):

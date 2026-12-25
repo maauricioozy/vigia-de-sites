@@ -1,7 +1,7 @@
 """Vigia de Sites: avisa quando a página do seu anúncio cai ou quebra."""
 import sys
 
-__version__ = "1.0.1"
+__version__ = "1.0.2"
 
 # aqui, antes de qualquer outro arquivo: o Mac e alguns Linux trazem um Python antigo, que pararia num erro sem explicação
 if sys.version_info < (3, 11):

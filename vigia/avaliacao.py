@@ -45,8 +45,10 @@ def simples(texto: str) -> str:
     """Sem acento, sem maiúscula e com espaço único, para comparar textos."""
     # em pedaços: num texto enorme, o normalize do Python demora minutos com letra que vira várias (U+FDFA)
     aberto = "".join(unicodedata.normalize("NFKD", texto[i:i + 4096]) for i in range(0, len(texto), 4096))
-    sem = "".join(c for c in aberto if not unicodedata.combining(c))
-    return re.sub(r"\s+", " ", sem.replace("’", "'").replace("…", "...")).strip().lower()
+    # uma pergunta por letra diferente: a mesma página rende dez milhões de letras, e perguntar por todas levava segundos
+    acentos = "".join(c for c in set(aberto) if unicodedata.combining(c))
+    sem = re.sub(f"[{acentos}]+", "", aberto) if acentos else aberto
+    return " ".join(sem.replace("’", "'").replace("…", "...").split()).lower()
 
 
 def _sem_escapes(texto: str) -> str:
